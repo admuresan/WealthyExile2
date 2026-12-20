@@ -1,0 +1,524 @@
+# Read ARCHITECTURE.md before making changes.
+"""Scrape publicly listed Path of Exile 2 trade items for one account."""
+import math
+import re
+import urllib.parse
+from datetime import datetime, timezone
+
+from app.services.http_client import (
+    estimate_request_interval,
+    request_json,
+    set_trade_activity,
+    trade_hold_remaining,
+)
+from app.services import store
+
+TRADE_SEARCH = 'https://www.pathofexile.com/api/trade2/search/poe2/'
+TRADE_FETCH = 'https://www.pathofexile.com/api/trade2/fetch/'
+TRADE_LEAGUES = 'https://www.pathofexile.com/api/trade2/data/leagues'
+FETCH_BATCH = 10
+SEARCH_CAP = 100
+STALL_LIMIT = 15
+INDEXED_WINDOWS = (
+    ('1hour', 3600),
+    ('3hours', 10800),
+    ('12hours', 43200),
+    ('1day', 86400),
+    ('3days', 259200),
+    ('1week', 604800),
+    ('2weeks', 1209600),
+    ('1month', 2592000),
+    ('2months', 5184000),
+)
+
+
+class ScanProgress:
+    """Track priced/unpriced discovery so the UI can show totals, ETA, and errors."""
+
+    def __init__(self, on_progress=None):
+        self.on_progress = on_progress
+        self.buckets = {
+            'priced': {'total': None, 'ids': {}},
+            'unpriced': {'total': None, 'ids': {}},
+        }
+        self.phase = 'search'
+        self.fetched = 0
+        self.fetch_total = 0
+        self.recheck_remaining = 0
+
+    def found(self):
+        return len(self.buckets['priced']['ids']) + len(self.buckets['unpriced']['ids'])
+
+    def exist(self):
+        totals = [bucket['total'] for bucket in self.buckets.values() if bucket['total'] is not None]
+        if len(totals) < 2:
+            return None
+        return sum(totals)
+
+    def snapshot(self):
+        exist = self.exist()
+        found = self.found()
+        percent = 0.0
+        if exist:
+            percent = min(100.0, round(100.0 * found / exist, 1))
+        elif exist == 0:
+            percent = 100.0
+        eta = self.eta_seconds()
+        if exist is None:
+            message = 'Working…'
+        else:
+            message = (
+                f'{exist} listings exist, {found} found ({percent}%) '
+                f'eta to completion: {format_eta(eta)}'
+            )
+        return {
+            'exist': exist,
+            'found': found,
+            'percent': percent,
+            'eta_seconds': eta,
+            'message': message,
+            'phase': self.phase,
+        }
+
+    def emit(self):
+        if self.on_progress:
+            self.on_progress(self.snapshot())
+
+    def eta_seconds(self):
+        remaining_searches = 0
+        for bucket in self.buckets.values():
+            total = bucket['total']
+            found = len(bucket['ids'])
+            if total is None:
+                remaining_searches += 1
+                continue
+            remaining_searches += expected_remaining_searches(total, found)
+        unfetched = max(self.found() - self.fetched, 0)
+        exist = self.exist()
+        undiscovered = max((exist or 0) - self.found(), 0)
+        remaining_fetches = math.ceil((unfetched + undiscovered) / FETCH_BATCH) if (unfetched or undiscovered) else 0
+        remaining_fetches += math.ceil(self.recheck_remaining / FETCH_BATCH) if self.recheck_remaining else 0
+        hold = trade_hold_remaining()
+        search_gap = estimate_request_interval('search')
+        fetch_gap = estimate_request_interval('fetch')
+        return hold + remaining_searches * search_gap + remaining_fetches * fetch_gap
+
+
+def list_leagues():
+    """Return current PoE 2 trade leagues."""
+    data = request_json(TRADE_LEAGUES, retries=1, timeout=8)
+    leagues = []
+    for row in data.get('result') or []:
+        if row.get('realm') in (None, 'poe2'):
+            leagues.append({'id': row.get('id'), 'name': row.get('text') or row.get('id')})
+    return leagues
+
+
+def scan_account(account, league, on_progress=None, on_update=None, indexed=None, merge_existing=False):
+    """Collect publicly listed items, fetching and publishing as ids are discovered."""
+    account = (account or '').strip()
+    league = (league or '').strip()
+    if not account:
+        raise ValueError('Account name is required')
+    if not league:
+        raise ValueError('League is required')
+
+    previous = store.load_listings()
+    session = {
+        'account': account,
+        'league': league,
+        'indexed': indexed,
+        'merge_existing': merge_existing,
+        'baseline': list(previous.get('items') or []) if merge_existing else [],
+        'previous_scanned_at': previous.get('scanned_at'),
+        'items': {},
+        'fetched_ids': set(),
+        'seen_ids': set(),
+        'query_id': None,
+        'on_update': on_update,
+        'published': False,
+        'removed': 0,
+    }
+    if merge_existing:
+        for item in session['baseline']:
+            item_id = item.get('id')
+            if item_id:
+                session['items'][item_id] = item
+
+    progress = ScanProgress(on_progress)
+    progress.emit()
+    _collect_ids(account, league, progress, session, indexed=indexed)
+    if merge_existing:
+        _recheck_unseen(progress, session)
+    payload = _publish_listings(session, complete=True)
+    return payload
+
+
+def update_window(scanned_at):
+    """Return the smallest site listed-time filter that still covers time since last sync."""
+    if not scanned_at:
+        raise ValueError('Run a full scan before Update')
+    scanned = _parse_time(scanned_at)
+    if scanned is None:
+        raise ValueError('Run a full scan before Update')
+    elapsed = max((datetime.now(timezone.utc) - scanned).total_seconds(), 0) + 120
+    windows = _indexed_windows()
+    for option, seconds in windows:
+        if elapsed <= seconds:
+            return option
+    return None
+
+
+def format_eta(seconds):
+    """Format an ETA in seconds for the status line."""
+    if seconds is None:
+        return '—'
+    seconds = max(int(round(float(seconds))), 0)
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f'{hours}h {minutes}m'
+    if minutes:
+        return f'{minutes}m {secs}s'
+    return f'{secs}s'
+
+
+def expected_remaining_searches(total, found, cap=SEARCH_CAP):
+    """Estimate remaining 100-id random draws needed to see every listing in a bucket."""
+    total = int(total or 0)
+    found = int(found or 0)
+    if total <= 0 or found >= total:
+        return 0
+    if total <= cap:
+        return 0 if found >= total else 1
+    missing = float(total - found)
+    draws = 0
+    while missing > 0.5 and draws < 10000:
+        expected_new = min(cap, total) * (missing / float(total))
+        if expected_new <= 0:
+            break
+        missing -= expected_new
+        draws += 1
+    return draws
+
+
+def _collect_ids(account, league, progress, session, indexed=None):
+    """Learn priced and unpriced totals, then random-draw each side until complete."""
+    extra_base = {}
+    if indexed:
+        extra_base['indexed'] = indexed
+    priced = dict(extra_base, sale_type='priced')
+    unpriced = dict(extra_base, sale_type='unpriced')
+    _search_bucket(account, league, priced, progress, session, 'priced')
+    _search_bucket(account, league, unpriced, progress, session, 'unpriced')
+    _draw_bucket(account, league, priced, progress, session, 'priced')
+    _draw_bucket(account, league, unpriced, progress, session, 'unpriced')
+
+
+def _search_bucket(account, league, extra, progress, session, name):
+    """Run one search, fetch newly discovered ids, and publish the visible listings."""
+    bucket = progress.buckets[name]
+    data = _search(account, league, extra)
+    query_id = data.get('id')
+    if query_id:
+        session['query_id'] = query_id
+    result = list(data.get('result') or [])
+    total = int(data.get('total') or 0)
+    bucket['total'] = total
+    before = len(bucket['ids'])
+    new_ids = []
+    for item_id in result:
+        session['seen_ids'].add(item_id)
+        if item_id not in bucket['ids']:
+            bucket['ids'][item_id] = query_id
+            new_ids.append(item_id)
+        elif item_id not in session['fetched_ids']:
+            new_ids.append(item_id)
+    progress.emit()
+    if new_ids:
+        _fetch_discovered(new_ids, query_id, progress, session)
+    return len(bucket['ids']) - before
+
+
+def _bucket_complete(bucket):
+    total = int(bucket.get('total') or 0)
+    found = len(bucket.get('ids') or {})
+    return total <= 0 or found >= total
+
+
+def _draw_bucket(account, league, extra, progress, session, name):
+    """Repeat the same search until every listing in the bucket has been seen."""
+    bucket = progress.buckets[name]
+    empty_streak = 0
+    while not _bucket_complete(bucket):
+        gained = _search_bucket(account, league, extra, progress, session, name)
+        total = int(bucket.get('total') or 0)
+        if _bucket_complete(bucket):
+            return
+        if gained == 0:
+            empty_streak += 1
+            if empty_streak >= STALL_LIMIT:
+                raise RuntimeError(
+                    f'Search stalled after {progress.found()} discoveries: '
+                    f'{name} bucket still missing {total - len(bucket["ids"])} of {total} listings'
+                )
+        else:
+            empty_streak = 0
+
+
+def _search(account, league, extra):
+    trade_filters = {'account': {'input': account}}
+    sale_type = extra.get('sale_type')
+    if sale_type == 'unpriced':
+        trade_filters['sale_type'] = {'option': 'unpriced'}
+    elif sale_type == 'any':
+        trade_filters['sale_type'] = {'option': 'any'}
+    if extra.get('indexed'):
+        trade_filters['indexed'] = {'option': extra['indexed']}
+
+    filters = {'trade_filters': {'filters': trade_filters}}
+    body = {
+        'query': {
+            'status': {'option': 'any'},
+            'filters': filters,
+        },
+        'sort': {'price': 'asc'},
+    }
+    url = TRADE_SEARCH + urllib.parse.quote(league)
+    return request_json(url, method='POST', payload=body, retries=2, timeout=30)
+
+
+def _fetch_discovered(ids, query_id, progress, session):
+    """Fetch newly discovered ids in site-sized batches and publish after each batch."""
+    pending = [item_id for item_id in ids if item_id not in session['fetched_ids']]
+    for index in range(0, len(pending), FETCH_BATCH):
+        chunk = pending[index:index + FETCH_BATCH]
+        joined = ','.join(chunk)
+        url = TRADE_FETCH + joined + '?query=' + urllib.parse.quote(str(query_id))
+        data = request_json(url, retries=2, timeout=30)
+        for row in data.get('result') or []:
+            if not row:
+                continue
+            item = _normalize_item(row)
+            item_id = item.get('id')
+            if item_id:
+                session['items'][item_id] = item
+                session['fetched_ids'].add(item_id)
+        for item_id in chunk:
+            session['fetched_ids'].add(item_id)
+        progress.fetched = len(session['fetched_ids'])
+        progress.phase = 'fetch'
+        progress.emit()
+        _publish_listings(session, complete=False)
+
+
+def _recheck_unseen(progress, session):
+    """Fetch cached listing ids the Update search did not return, and drop confirmed removals."""
+    unseen = []
+    for item in session.get('baseline') or []:
+        item_id = item.get('id')
+        if item_id and item_id not in session['seen_ids'] and item_id not in unseen:
+            unseen.append(item_id)
+    query_id = session.get('query_id')
+    progress.recheck_remaining = len(unseen)
+    progress.phase = 'recheck'
+    progress.emit()
+    if not unseen:
+        return
+    if not query_id:
+        raise RuntimeError('Update could not recheck existing listings because the search id was missing')
+    set_trade_activity('recheck', 'Checking existing listings')
+    for index in range(0, len(unseen), FETCH_BATCH):
+        chunk = unseen[index:index + FETCH_BATCH]
+        set_trade_activity('recheck', f'Checking existing listings: {min(index + len(chunk), len(unseen))}/{len(unseen)}')
+        found = _fetch_listing_batch(chunk, query_id)
+        for item_id in chunk:
+            item = found.get(item_id)
+            if item:
+                session['items'][item_id] = item
+            elif item_id in session['items']:
+                session['items'].pop(item_id, None)
+                session['removed'] = int(session.get('removed') or 0) + 1
+            session['fetched_ids'].add(item_id)
+        progress.recheck_remaining = max(len(unseen) - (index + len(chunk)), 0)
+        progress.fetched = len(session['fetched_ids'])
+        progress.emit()
+        _publish_listings(session, complete=False)
+
+
+def _fetch_listing_batch(ids, query_id):
+    """Fetch up to 10 listing ids. Missing rows are omitted so callers can treat them as gone."""
+    joined = ','.join(ids)
+    url = TRADE_FETCH + joined + '?query=' + urllib.parse.quote(str(query_id))
+    data = request_json(url, retries=2, timeout=30)
+    found = {}
+    for row in data.get('result') or []:
+        if not row:
+            continue
+        item = _normalize_item(row)
+        item_id = item.get('id')
+        if item_id:
+            found[item_id] = item
+    return found
+
+
+def _publish_listings(session, complete=False):
+    """Save the listings discovered so far and notify the UI."""
+    items = list(session['items'].values())
+    items.sort(key=lambda row: (row.get('tab') or '', row.get('display_name') or ''))
+    tabs = _tab_summary(items)
+    payload = {
+        'scanned_at': store.now_iso() if complete else session.get('previous_scanned_at'),
+        'account': session['account'],
+        'league': session['league'],
+        'tabs': tabs,
+        'items': items,
+        'item_count': len(items),
+        'indexed': session.get('indexed'),
+        'partial': not complete,
+    }
+    if complete or items or session.get('published'):
+        store.save_listings(payload)
+        session['published'] = True
+        if session.get('on_update'):
+            session['on_update'](payload)
+    return payload
+
+
+def _indexed_windows():
+    cached = store.read_json('trade_filters.json', {})
+    windows = []
+    for row in cached.get('indexed') or []:
+        option = row.get('id')
+        seconds = row.get('seconds')
+        if option and seconds:
+            windows.append((option, int(seconds)))
+    return windows or list(INDEXED_WINDOWS)
+
+
+def _parse_time(value):
+    text = str(value or '').strip()
+    if not text:
+        return None
+    if text.endswith('Z'):
+        text = text[:-1] + '+00:00'
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _normalize_item(row):
+    listing = row.get('listing') or {}
+    item = row.get('item') or {}
+    stash = listing.get('stash') or {}
+    price = listing.get('price') or {}
+    name = (item.get('name') or '').strip()
+    type_line = (item.get('typeLine') or '').strip()
+    base_type = (item.get('baseType') or type_line).strip()
+    display = f'{name} {type_line}'.strip() if name else type_line or base_type
+    stack = item.get('stackSize') or 1
+    try:
+        stack = int(stack)
+    except (TypeError, ValueError):
+        stack = 1
+    listed_amount = price.get('amount')
+    listed_currency = price.get('currency')
+    listed_type = price.get('type')
+    note = item.get('note') or ''
+    if listed_amount in (None, '') or not listed_currency:
+        parsed = _price_from_note(note)
+        if parsed:
+            listed_amount = parsed['amount']
+            listed_currency = parsed['currency']
+            listed_type = listed_type or parsed['type']
+    return {
+        'id': row.get('id') or item.get('id'),
+        'name': name,
+        'type_line': type_line,
+        'base_type': base_type,
+        'display_name': display,
+        'match_name': name or type_line or base_type,
+        'rarity': item.get('rarity') or '',
+        'identified': bool(item.get('identified', True)),
+        'ilvl': item.get('ilvl'),
+        'stack': stack,
+        'icon': item.get('icon'),
+        'note': note,
+        'tab': stash.get('name') or 'Unknown',
+        'x': stash.get('x'),
+        'y': stash.get('y'),
+        'listed_amount': listed_amount,
+        'listed_currency': listed_currency,
+        'listed_type': listed_type,
+        'listed_price': listed_price_text(listed_amount, listed_currency),
+        'indexed': listing.get('indexed'),
+        'frame_type': item.get('frameType'),
+        'corrupted': bool(item.get('corrupted')),
+    }
+
+
+NOTE_PRICE = re.compile(
+    r'~?\s*(b/o|price)\s+([0-9]*\.?[0-9]+)\s+([A-Za-z][A-Za-z0-9_-]*)',
+    re.IGNORECASE,
+)
+
+
+def listed_price_text(amount, currency):
+    """Return the stored listed price as amount plus currency."""
+    if amount in (None, '') or not currency:
+        return None
+    try:
+        number = float(amount)
+    except (TypeError, ValueError):
+        return None
+    text = str(int(number)) if number.is_integer() else str(number)
+    return f'{text} {currency}'
+
+
+def _price_from_note(note):
+    """Read a listed price from a trade note when the fetch payload omitted it."""
+    match = NOTE_PRICE.search(str(note or ''))
+    if not match:
+        return None
+    try:
+        amount = float(match.group(2))
+    except (TypeError, ValueError):
+        return None
+    return {
+        'type': '~' + match.group(1).lower(),
+        'amount': amount,
+        'currency': match.group(3).lower(),
+    }
+
+
+def fill_listed_price(item):
+    """Ensure a stored listing has listed amount, currency, and display text."""
+    if not isinstance(item, dict):
+        return item
+    amount = item.get('listed_amount')
+    currency = item.get('listed_currency')
+    listed_type = item.get('listed_type')
+    if amount in (None, '') or not currency:
+        parsed = _price_from_note(item.get('note') or '')
+        if parsed:
+            amount = parsed['amount']
+            currency = parsed['currency']
+            listed_type = listed_type or parsed['type']
+            item['listed_amount'] = amount
+            item['listed_currency'] = currency
+            item['listed_type'] = listed_type
+    item['listed_price'] = listed_price_text(amount, currency)
+    return item
+
+
+def _tab_summary(items):
+    tabs = {}
+    for item in items:
+        name = item.get('tab') or 'Unknown'
+        tabs.setdefault(name, {'name': name, 'count': 0})
+        tabs[name]['count'] += 1
+    return sorted(tabs.values(), key=lambda row: row['name'].lower())

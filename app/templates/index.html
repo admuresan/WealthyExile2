@@ -1,0 +1,324 @@
+{# Read ARCHITECTURE.md before making changes. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ content.app_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">{{ content.app_name }}</div>
+    <nav class="nav">
+      <button class="nav-btn active" data-view="stash">{{ content.nav_stash }}</button>
+      <button class="nav-btn" data-view="snapshots">{{ content.nav_snapshots }}</button>
+      <button class="nav-btn" data-view="prices">{{ content.nav_prices }}</button>
+      <button class="nav-btn" data-view="unpriced">{{ content.nav_unpriced }}</button>
+      <button class="nav-btn" data-view="settings">{{ content.nav_settings }}</button>
+    </nav>
+    <div class="help-wrap">
+      <button type="button" id="help-btn" class="btn help-btn" aria-haspopup="true" aria-expanded="false" aria-controls="help-menu">{{ content.help }}</button>
+      <div id="help-menu" class="help-menu hidden" role="menu">
+        <button type="button" id="help-tutorial" role="menuitem">{{ content.help_tutorial }}</button>
+        <button type="button" id="help-readme" role="menuitem">{{ content.help_readme }}</button>
+      </div>
+    </div>
+    <div class="account-chip" id="account-chip"></div>
+  </header>
+
+  <section class="toolbar">
+    <label id="account-field">
+      <span>{{ content.account_label }}</span>
+      <input id="account" type="text" placeholder="{{ content.account_placeholder }}" autocomplete="off">
+    </label>
+    <label id="league-field">
+      <span>{{ content.league_label }}</span>
+      <select id="league"></select>
+    </label>
+    <div class="toolbar-actions">
+      <button id="scan-listings" class="btn has-tip" title="{{ content.scan_listings_tip }}" data-tip="{{ content.scan_listings_tip }}">{{ content.scan_listings }}</button>
+      <button id="update-listings" class="btn">{{ content.update_listings }}</button>
+      <button id="refresh-prices" class="btn">{{ content.refresh_prices }}</button>
+      <button id="scan-match" class="btn btn-primary has-tip" title="{{ content.scan_match_tip }}" data-tip="{{ content.scan_match_tip }}">{{ content.scan_and_match }}</button>
+    </div>
+    <div class="status-wrap">
+      <div class="status-block">
+        <div id="status" class="status">{{ content.status_idle }}</div>
+        <div id="scan-activity" class="scan-activity hidden"></div>
+      </div>
+      <button type="button" id="scan-stop" class="btn hidden">{{ content.stop_scan }}</button>
+      <button type="button" id="scan-error-detail" class="btn hidden">{{ content.scan_error_detail }}</button>
+      <pre id="scan-error-text" class="scan-error-text hidden"></pre>
+    </div>
+  </section>
+
+  <main>
+    <section id="view-stash" class="view active">
+      <div class="hero">
+        <article class="panel wealth-panel">
+          <div class="panel-head">
+            <h2>{{ content.wealth }}</h2>
+            <div class="wealth-total">
+              <label class="currency-pick">
+                <span class="sr-only">{{ content.display_currency_label }}</span>
+                <select id="display-currency" aria-label="{{ content.display_currency_label }}">
+                  <option value="appropriate">{{ content.currency_appropriate }}</option>
+                  <option value="divine">{{ content.currency_divine }}</option>
+                  <option value="chaos">{{ content.currency_chaos }}</option>
+                  <option value="exalted">{{ content.currency_exalted }}</option>
+                </select>
+              </label>
+              <span id="wealth-delta" class="delta-up"></span>
+              <b id="total-wealth">—</b>
+              <span id="sold-wealth" class="sold-wealth"></span>
+            </div>
+          </div>
+          <div class="chart-row">
+            <div id="chart-frame" class="chart-frame">
+              <canvas id="wealth-chart"></canvas>
+              <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+              <button type="button" id="chart-resize" class="chart-resize" aria-label="{{ content.chart_resize_help }}" title="{{ content.chart_resize_help }}"></button>
+            </div>
+            <aside class="rate-ref">
+              <div id="rate-ref" aria-label="{{ content.rate_ref }}"></div>
+              <div class="converter" id="currency-converter">
+                <input id="convert-amount" type="number" min="0" step="0.001" placeholder="0" aria-label="{{ content.convert_amount }}">
+                <select id="convert-from" aria-label="{{ content.convert_from }}">
+                  <option value="exalted">{{ content.currency_exalted_short }}</option>
+                  <option value="chaos" selected>{{ content.currency_chaos_short }}</option>
+                  <option value="divine">{{ content.currency_divine_short }}</option>
+                </select>
+                <span class="convert-to-label">{{ content.convert_to }}</span>
+                <select id="convert-to" aria-label="{{ content.convert_to_currency }}">
+                  <option value="exalted">{{ content.currency_exalted_short }}</option>
+                  <option value="chaos">{{ content.currency_chaos_short }}</option>
+                  <option value="divine" selected>{{ content.currency_divine_short }}</option>
+                </select>
+                <b id="convert-result">—</b>
+              </div>
+            </aside>
+          </div>
+        </article>
+        <article class="panel breakdown-panel">
+          <div class="panel-head">
+            <h2>{{ content.breakdown }}</h2>
+          </div>
+          <ul id="breakdown-list" class="breakdown-list"></ul>
+        </article>
+      </div>
+
+      <div class="stash-layout">
+        <aside class="panel side-panel">
+          <div class="side-toggle">
+            <button class="side-btn active" data-side="tabs">{{ content.tabs }}</button>
+            <button class="side-btn" data-side="snapshots">{{ content.nav_snapshots }}</button>
+          </div>
+          <ul id="tab-list" class="color-list"></ul>
+          <ul id="stash-snap-list" class="snap-list hidden"></ul>
+        </aside>
+        <div class="panel grow">
+          <div class="table-toolbar">
+            <div class="stash-filters" id="stash-filters">
+              <input id="stash-filter" type="search" placeholder="{{ content.search_placeholder }}">
+              <label class="price-filter">
+                <span>{{ content.min_unit_price }}</span>
+                <input id="min-unit-price" type="number" min="0" step="0.001" placeholder="0">
+                <select id="min-unit-currency" aria-label="{{ content.min_unit_currency }}">
+                  <option value="chaos">{{ content.currency_chaos }}</option>
+                  <option value="exalted">{{ content.currency_exalted }}</option>
+                  <option value="divine">{{ content.currency_divine }}</option>
+                </select>
+              </label>
+              <label class="price-filter">
+                <span>{{ content.min_total_price }}</span>
+                <input id="min-total-price" type="number" min="0" step="0.001" placeholder="0">
+                <select id="min-total-currency" aria-label="{{ content.min_total_currency }}">
+                  <option value="chaos">{{ content.currency_chaos }}</option>
+                  <option value="exalted">{{ content.currency_exalted }}</option>
+                  <option value="divine">{{ content.currency_divine }}</option>
+                </select>
+              </label>
+            </div>
+            <div class="muted">
+              <span>{{ content.last_listings }}: <b id="listings-time">{{ content.never }}</b></span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="stash-table">
+              <thead>
+                <tr>
+                  <th data-sort="display_name">{{ content.col_name }}</th>
+                  <th data-sort="tab">{{ content.col_tab }}</th>
+                  <th data-sort="stack">{{ content.quantity }}</th>
+                  <th data-sort="listed_divine">{{ content.col_listed_price }}</th>
+                  <th data-sort="unit_divine">{{ content.col_price }}</th>
+                  <th data-sort="total_divine">{{ content.col_total }}</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="stash-empty" class="empty hidden">{{ content.empty_stash }}</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-snapshots" class="view">
+      <div class="hero">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>{{ content.snapshot }}</h2>
+            <b id="snap-net" class="delta-up"></b>
+          </div>
+          <div class="snap-meta">
+            <div><span>{{ content.start }}</span><b id="snap-start">—</b></div>
+            <div><span>{{ content.end }}</span><b id="snap-end">—</b></div>
+            <div><span>{{ content.duration }}</span><b id="snap-duration">—</b></div>
+            <div><span>{{ content.change }}</span><b id="snap-net-detail">—</b></div>
+            <div><span>{{ content.div_per_hour }}</span><b id="snap-div-hr">—</b></div>
+          </div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>{{ content.breakdown }}</h2>
+          </div>
+          <ul id="snap-breakdown" class="breakdown-list"></ul>
+        </article>
+      </div>
+      <div class="stash-layout">
+        <aside class="panel side-panel">
+          <div class="side-toggle">
+            <button class="side-btn" data-viewjump="stash">{{ content.tabs }}</button>
+            <button class="side-btn active">{{ content.nav_snapshots }}</button>
+          </div>
+          <ul id="snapshot-list" class="snap-list"></ul>
+          <p id="snapshots-empty" class="empty hidden">{{ content.empty_snapshots }}</p>
+        </aside>
+        <div class="panel grow">
+          <div class="table-toolbar">
+            <input id="snap-filter" type="search" placeholder="{{ content.search_placeholder }}">
+          </div>
+          <div class="table-wrap">
+            <table id="diff-table">
+              <thead>
+                <tr>
+                  <th data-sort="display_name">{{ content.col_name }}</th>
+                  <th data-sort="status">{{ content.change }}</th>
+                  <th data-sort="quantity_delta">{{ content.quantity }}</th>
+                  <th data-sort="price">{{ content.col_price }}</th>
+                  <th data-sort="change_divine">{{ content.col_total }}</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-prices" class="view">
+      <div class="panel">
+        <div class="table-toolbar">
+          <div>
+            <h2>{{ content.nav_prices }}</h2>
+            <p class="muted">{{ content.override_help }}</p>
+          </div>
+          <input id="prices-filter" type="search" placeholder="{{ content.search_placeholder }}">
+        </div>
+        <div id="price-subtabs" class="subtabs"></div>
+        <div class="table-wrap">
+          <table id="prices-table">
+            <thead>
+              <tr>
+                <th data-sort="name">{{ content.col_name }}</th>
+                <th data-sort="category_label">{{ content.col_category }}</th>
+                <th data-sort="scraped_divine">{{ content.col_scraped }}</th>
+                <th>{{ content.col_override }}</th>
+                <th data-sort="effective_divine">{{ content.col_effective }}</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="prices-empty" class="empty hidden">{{ content.empty_prices }}</p>
+      </div>
+    </section>
+
+    <section id="view-unpriced" class="view">
+      <div class="panel">
+        <div class="table-toolbar">
+          <h2>{{ content.nav_unpriced }}</h2>
+          <input id="unpriced-filter" type="search" placeholder="{{ content.search_placeholder }}">
+        </div>
+        <div class="table-wrap">
+          <table id="unpriced-table">
+            <thead>
+              <tr>
+                <th data-sort="display_name">{{ content.col_name }}</th>
+                <th data-sort="tab">{{ content.col_tab }}</th>
+                <th data-sort="rarity">{{ content.col_rarity }}</th>
+                <th data-sort="listed_divine">{{ content.col_listed_price }}</th>
+                <th>{{ content.manual_price }}</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="unpriced-empty" class="empty hidden">{{ content.empty_unpriced }}</p>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view">
+      <div class="panel settings-panel">
+        <h2>{{ content.nav_settings }}</h2>
+        <p>{{ content.settings_help }}</p>
+        <p class="muted">{{ content.last_prices }}: <b id="prices-time">{{ content.never }}</b></p>
+        <div class="settings-actions">
+          <button id="save-settings" class="btn btn-primary">{{ content.save_settings }}</button>
+          <button id="clear-cache" class="btn btn-danger">{{ content.clear_cache }}</button>
+        </div>
+        <p class="muted">{{ content.clear_cache_help }}</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>{{ content.disclaimer }}</footer>
+  <div id="readme-root" class="readme-root hidden">
+    <div id="readme-backdrop" class="readme-backdrop"></div>
+    <article class="readme-panel" role="dialog" aria-labelledby="readme-title" aria-modal="true">
+      <header class="readme-head">
+        <h2 id="readme-title">{{ content.help_readme }}</h2>
+        <button type="button" id="readme-close" class="btn">{{ content.readme_close }}</button>
+      </header>
+      <div id="readme-body" class="readme-body"></div>
+    </article>
+  </div>
+  <div id="tutorial-root" class="tutorial-root hidden" aria-live="polite">
+    <div class="tutorial-shade" data-shade="top"></div>
+    <div class="tutorial-shade" data-shade="left"></div>
+    <div class="tutorial-shade" data-shade="right"></div>
+    <div class="tutorial-shade" data-shade="bottom"></div>
+    <div id="tutorial-ring" class="tutorial-ring"></div>
+    <div id="tutorial-card" class="tutorial-card" role="dialog" aria-labelledby="tutorial-title" aria-modal="false">
+      <div class="tutorial-progress" id="tutorial-progress"></div>
+      <h2 id="tutorial-title"></h2>
+      <p id="tutorial-what"></p>
+      <p id="tutorial-how"></p>
+      <p id="tutorial-when"></p>
+      <div class="tutorial-actions">
+        <button type="button" id="tutorial-end" class="btn">{{ content.tutorial_end }}</button>
+        <button type="button" id="tutorial-back" class="btn">{{ content.tutorial_back }}</button>
+        <button type="button" id="tutorial-next" class="btn btn-primary">{{ content.tutorial_next }}</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.WE2_CONTENT = {{ content | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='js/chart.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/tutorial.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/help.js') }}"></script>
+</body>
+</html>
