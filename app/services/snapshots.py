@@ -4,16 +4,21 @@ import copy
 
 from app.services import store
 
-MAX_SNAPSHOTS = 200
+KIND_LISTINGS = 'listings'
+KIND_PRICES = 'prices'
+MAX_PER_KIND = 10
+PRICE_EPSILON = 1e-9
 
 
-def record_snapshot(matched, replace_id=None, merge_items=False, append=False):
+def record_snapshot(matched, replace_id=None, merge_items=False, append=False, kind=KIND_LISTINGS):
     """Store a compact snapshot of the current matched wealth."""
     snapshots = _load_snapshots()
     listings = store.load_listings()
+    kind = KIND_PRICES if kind == KIND_PRICES else KIND_LISTINGS
     snapshot = {
         'id': _unique_id(snapshots),
         'created_at': store.now_iso(),
+        'kind': kind,
         'account': matched.get('account'),
         'league': matched.get('league'),
         'totals': matched.get('totals') or {},
@@ -26,16 +31,22 @@ def record_snapshot(matched, replace_id=None, merge_items=False, append=False):
     if replace_index is not None:
         previous = snapshots[replace_index]
         snapshot['id'] = previous.get('id') or snapshot['id']
+        snapshot['kind'] = _snapshot_kind(previous) or kind
         if merge_items:
             snapshot = _merge_snapshot(previous, snapshot)
         snapshots[replace_index] = snapshot
-    elif not append and snapshots and _same_wealth(snapshots[-1], snapshot):
+    elif kind == KIND_PRICES:
+        if snapshots and not _snapshot_prices_changed(snapshots[-1], snapshot):
+            return snapshots[-1]
+        snapshots.append(snapshot)
+    elif not append and snapshots and _snapshot_kind(snapshots[-1]) == KIND_LISTINGS and _same_wealth(snapshots[-1], snapshot):
         snapshot['id'] = snapshots[-1].get('id') or snapshot['id']
         snapshots[-1] = snapshot
     else:
         snapshots.append(snapshot)
-    store.save_snapshots(snapshots[-MAX_SNAPSHOTS:])
-    return snapshot
+    prepared = _prepare_snapshots(snapshots)
+    store.save_snapshots(prepared)
+    return prepared[-1] if prepared else snapshot
 
 
 def _item_identity(item):
@@ -97,8 +108,14 @@ def _tabs_from_rows(priced, unpriced):
             'priced': 0,
             'unpriced': 0,
             'total_divine': 0.0,
+            'listed_divine': 0.0,
+            'theoretical_divine': 0.0,
         })
         row['count'] += 1
+        listed = item.get('listed_divine')
+        if listed is not None:
+            row['listed_divine'] += float(listed)
+        row['theoretical_divine'] += _item_if_sold(item)
         if item.get('unit_divine') is None:
             row['unpriced'] += 1
         else:
@@ -136,6 +153,7 @@ def _merge_snapshot(previous, current):
     current = current or {}
     merged = copy.deepcopy(current)
     merged['id'] = previous.get('id') or current.get('id')
+    merged['kind'] = previous.get('kind') or current.get('kind') or KIND_LISTINGS
     merged['items'] = _merge_rows(previous.get('items'), current.get('items'))
     listings_prev = previous.get('listings') or {}
     listings_cur = current.get('listings') or {}
@@ -173,6 +191,7 @@ def list_snapshots():
         rows.append({
             'id': snap.get('id'),
             'created_at': snap.get('created_at'),
+            'kind': _snapshot_kind(snap),
             'account': snap.get('account'),
             'league': snap.get('league'),
             'divine': divine,
@@ -253,7 +272,7 @@ def _listed_amount_to_divine(item, rates):
 
 
 def diff_snapshots(earlier_id, later_id):
-    """Compare two snapshots and return only items whose quantity changed."""
+    """Compare two snapshots and return quantity changes, plus price changes on pricing updates."""
     snapshots = {row.get('id'): row for row in _load_snapshots()}
     earlier = snapshots.get(earlier_id)
     later = snapshots.get(later_id)
@@ -266,12 +285,15 @@ def diff_snapshots(earlier_id, later_id):
     removed = []
     changed = []
     rows = []
+    include_prices = _snapshot_kind(later) == KIND_PRICES
     for name in set(left) | set(right):
         before = left.get(name)
         after = right.get(name)
         qty_before = int((before or {}).get('stack') or 0)
         qty_after = int((after or {}).get('stack') or 0)
-        if qty_before == qty_after:
+        qty_changed = qty_before != qty_after
+        price_changed = include_prices and _inventory_price_changed(before, after)
+        if not qty_changed and not price_changed:
             continue
         row = _diff_row(after or before, before, after)
         rows.append(row)
@@ -292,14 +314,23 @@ def diff_snapshots(earlier_id, later_id):
     later_total = (later.get('totals') or {}).get('divine') or 0
     delta_divine = later_total - earlier_total
     duration_seconds = _duration_seconds(earlier.get('created_at'), later.get('created_at'))
-    rows.sort(key=lambda row: (0 if (row.get('quantity_delta') or 0) < 0 else 1, -abs(row.get('quantity_delta') or 0), row.get('display_name') or ''))
+    rows.sort(key=lambda row: (
+        0 if row.get('status') == 'lost' else 1 if row.get('status') == 'gained' else 2,
+        -abs(row.get('quantity_delta') or 0),
+        -abs(row.get('change_divine') or 0),
+        row.get('display_name') or '',
+    ))
     return {
         'earlier': _summary(earlier),
         'later': _summary(later),
+        'kind': _snapshot_kind(later),
         'delta_divine': delta_divine,
         'duration_seconds': duration_seconds,
         'divine_per_hour': _divine_per_hour(delta_divine, duration_seconds),
-        'tab_breakdown': [row for row in _tab_delta(earlier, later) if row.get('delta')],
+        'tab_breakdown': [
+            row for row in _tab_delta(earlier, later)
+            if row.get('delta') or row.get('theoretical_delta') or row.get('item_delta')
+        ],
         'added': sorted(added, key=lambda row: row.get('display_name') or ''),
         'removed': sorted(removed, key=lambda row: row.get('display_name') or ''),
         'changed': sorted(changed, key=lambda row: abs(row.get('delta_divine') or 0), reverse=True),
@@ -321,19 +352,31 @@ def _inventory(items):
                 'stack': 0,
                 'unit_divine': item.get('unit_divine'),
                 'total_divine': 0.0,
+                'listed_divine': 0.0,
+                'theoretical_divine': 0.0,
+                'listed_count': 0,
                 'price_source': item.get('price_source'),
                 'tabs': [],
             }
             groups[name] = row
-        row['stack'] += int(item.get('stack') or 1)
+        stack = int(item.get('stack') or 1)
+        row['stack'] += stack
         if item.get('total_divine') is not None:
             row['total_divine'] += float(item.get('total_divine') or 0)
         if item.get('unit_divine') is not None:
             row['unit_divine'] = item.get('unit_divine')
+        listed = item.get('listed_divine')
+        if listed is not None:
+            row['listed_divine'] += float(listed)
+            row['listed_count'] += 1
+        row['theoretical_divine'] += _item_if_sold(item)
         tab = item.get('tab')
         if tab and tab not in row['tabs']:
             row['tabs'].append(tab)
             row['tab'] = ', '.join(row['tabs'])
+    for row in groups.values():
+        if row.get('unit_divine') is None and row.get('listed_count') and row.get('stack'):
+            row['unit_divine'] = float(row.get('listed_divine') or 0) / float(row['stack'])
     return groups
 
 
@@ -348,12 +391,15 @@ def delete_snapshot(snapshot_id):
         raise ValueError('Snapshot not found')
     was_latest = index == len(snapshots) - 1
     del snapshots[index]
-    store.save_snapshots(snapshots)
+    snapshots = _prepare_snapshots(snapshots)
     if was_latest:
         if snapshots:
             _restore_state(snapshots[-1])
+            snapshots[-1]['listings'] = copy.deepcopy(store.load_listings())
+            snapshots[-1]['matched'] = copy.deepcopy(store.load_matched())
         else:
             _restore_empty_state()
+    store.save_snapshots(snapshots)
     return {
         'deleted_id': snapshot_id,
         'restored': was_latest,
@@ -368,9 +414,13 @@ def _load_snapshots():
     snapshots = store.load_snapshots()
     if not isinstance(snapshots, list):
         snapshots = []
-    if _uniquify_ids(snapshots):
-        store.save_snapshots(snapshots)
-    return snapshots
+    changed = _uniquify_ids(snapshots)
+    needs_prepare = _snapshots_need_prepare(snapshots)
+    prepared = _prepare_snapshots(snapshots)
+    if changed or needs_prepare:
+        store.save_snapshots(prepared)
+        return prepared
+    return prepared
 
 
 def _uniquify_ids(snapshots):
@@ -537,6 +587,136 @@ def _compact_item(item):
     }
 
 
+def _snapshot_kind(snap):
+    """Return listings or prices for a snapshot."""
+    kind = str((snap or {}).get('kind') or '').strip().lower()
+    return KIND_PRICES if kind == KIND_PRICES else KIND_LISTINGS
+
+
+def _infer_kind(snap, previous):
+    """Keep a stored kind, or treat an older untyped snapshot as prices when only values moved."""
+    stored = str((snap or {}).get('kind') or '').strip().lower()
+    if stored in (KIND_LISTINGS, KIND_PRICES):
+        return stored
+    if previous and _same_item_stacks(previous, snap) and _snapshot_prices_changed(previous, snap):
+        return KIND_PRICES
+    return KIND_LISTINGS
+
+
+def _same_item_stacks(previous, current):
+    left = _stack_map(previous)
+    right = _stack_map(current)
+    return left == right and bool(left or right)
+
+
+def _stack_map(snap):
+    rows = {}
+    for item in (snap or {}).get('items') or []:
+        key = _item_identity(item) or (item.get('display_name') or '')
+        if not key:
+            continue
+        rows[key] = int(item.get('stack') or 1)
+    return rows
+
+
+def _price_map(snap):
+    rows = {}
+    for item in (snap or {}).get('items') or []:
+        key = _item_identity(item) or (item.get('display_name') or '')
+        if not key:
+            continue
+        rows[key] = (
+            _as_price(item.get('unit_divine')),
+            _as_price(item.get('total_divine')),
+            _as_price(item.get('listed_divine')),
+        )
+    return rows
+
+
+def _as_price(value):
+    if value is None or value == '':
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _prices_differ(left, right):
+    if left is None and right is None:
+        return False
+    if left is None or right is None:
+        return True
+    return abs(float(left) - float(right)) > PRICE_EPSILON
+
+
+def _snapshot_prices_changed(previous, current):
+    """Return True when any stored item price or total changed."""
+    before = _price_map(previous)
+    after = _price_map(current)
+    if set(before) != set(after):
+        return True
+    for key, values in after.items():
+        old = before.get(key) or (None, None, None)
+        if any(_prices_differ(old[index], values[index]) for index in range(3)):
+            return True
+    previous_total = _as_price(((previous or {}).get('totals') or {}).get('divine'))
+    current_total = _as_price(((current or {}).get('totals') or {}).get('divine'))
+    return _prices_differ(previous_total, current_total)
+
+
+def _inventory_price_changed(before, after):
+    if not before or not after:
+        return False
+    return (
+        _prices_differ(_as_price(before.get('unit_divine')), _as_price(after.get('unit_divine')))
+        or _prices_differ(_as_price(before.get('total_divine')), _as_price(after.get('total_divine')))
+        or _prices_differ(_as_price(before.get('listed_divine')), _as_price(after.get('listed_divine')))
+    )
+
+
+def _snapshots_need_prepare(snapshots):
+    counts = {}
+    last_index = len(snapshots) - 1
+    previous = None
+    for index, snap in enumerate(snapshots):
+        stored = str((snap or {}).get('kind') or '').strip().lower()
+        inferred = _infer_kind(snap, previous)
+        if stored != inferred:
+            return True
+        counts[inferred] = counts.get(inferred, 0) + 1
+        if counts[inferred] > MAX_PER_KIND:
+            return True
+        if index != last_index and (snap.get('listings') is not None or snap.get('matched') is not None):
+            return True
+        previous = snap
+    return False
+
+
+def _prepare_snapshots(snapshots):
+    """Keep the latest full snapshot, compact older ones, and retain 10 of each kind."""
+    rows = list(snapshots or [])
+    previous = None
+    for snap in rows:
+        snap['kind'] = _infer_kind(snap, previous)
+        previous = snap
+    keep = [False] * len(rows)
+    counts = {}
+    for index in range(len(rows) - 1, -1, -1):
+        kind = _snapshot_kind(rows[index])
+        counts[kind] = counts.get(kind, 0) + 1
+        if counts[kind] <= MAX_PER_KIND:
+            keep[index] = True
+    kept = [snap for snap, wanted in zip(rows, keep) if wanted]
+    last_index = len(kept) - 1
+    for index, snap in enumerate(kept):
+        if index == last_index:
+            continue
+        snap.pop('listings', None)
+        snap.pop('matched', None)
+    return kept
+
+
 def _same_wealth(previous, current):
     return (
         previous.get('account') == current.get('account')
@@ -552,6 +732,7 @@ def _summary(snap):
     return {
         'id': snap.get('id'),
         'created_at': snap.get('created_at'),
+        'kind': _snapshot_kind(snap),
         'divine': totals.get('divine') or 0,
         'item_count': totals.get('item_count') or 0,
     }
@@ -564,7 +745,17 @@ def _diff_row(meta, before, after):
     qty_after = int(after.get('stack') or 0)
     value_before = before.get('total_divine') or 0
     value_after = after.get('total_divine') or 0
+    listed_before = before.get('theoretical_divine') or 0
+    listed_after = after.get('theoretical_divine') or 0
     quantity_delta = qty_after - qty_before
+    price = after.get('unit_divine') if after else before.get('unit_divine')
+    price_before = before.get('unit_divine') if before else None
+    if quantity_delta < 0:
+        status = 'lost'
+    elif quantity_delta > 0:
+        status = 'gained'
+    else:
+        status = 'price'
     return {
         'key': meta.get('key') or meta.get('display_name'),
         'display_name': after.get('display_name') or before.get('display_name') or meta.get('name'),
@@ -572,22 +763,77 @@ def _diff_row(meta, before, after):
         'quantity_before': qty_before,
         'quantity_after': qty_after,
         'quantity_delta': quantity_delta,
-        'status': 'lost' if quantity_delta < 0 else 'gained',
-        'price': after.get('unit_divine') if after else before.get('unit_divine'),
+        'status': status,
+        'price': price,
+        'price_before': price_before,
         'change_divine': value_after - value_before,
+        'change_theoretical': listed_after - listed_before,
+        'unpriced': price is None,
     }
 
 
+def _item_if_sold(item):
+    """Listed price when present, otherwise the computed item value."""
+    listed = (item or {}).get('listed_divine')
+    if listed is not None:
+        return float(listed)
+    return float((item or {}).get('total_divine') or 0)
+
+
+def _tab_values(snap):
+    """Return computed and if-sold totals for each tab in a snapshot."""
+    items = snap.get('items') or []
+    if not items:
+        matched = snap.get('matched') or {}
+        items = (matched.get('priced') or []) + (matched.get('unpriced') or [])
+    tabs = {}
+    if items:
+        for item in items:
+            name = item.get('tab') or 'Unknown'
+            row = tabs.setdefault(name, {
+                'total_divine': 0.0,
+                'theoretical_divine': 0.0,
+                'count': 0,
+            })
+            row['count'] += 1
+            row['total_divine'] += float(item.get('total_divine') or 0)
+            row['theoretical_divine'] += _item_if_sold(item)
+        return tabs
+    for tab in snap.get('tabs') or []:
+        name = tab.get('name')
+        if not name:
+            continue
+        computed = float(tab.get('total_divine') or 0)
+        theoretical = tab.get('theoretical_divine')
+        tabs[name] = {
+            'total_divine': computed,
+            'theoretical_divine': computed if theoretical is None else float(theoretical),
+            'count': int(tab.get('count') or 0),
+        }
+    return tabs
+
+
 def _tab_delta(earlier, later):
-    left = {row.get('name'): row for row in earlier.get('tabs') or []}
-    right = {row.get('name'): row for row in later.get('tabs') or []}
+    left = _tab_values(earlier)
+    right = _tab_values(later)
     names = sorted(set(left) | set(right))
     rows = []
     for name in names:
-        before = (left.get(name) or {}).get('total_divine') or 0
-        after = (right.get(name) or {}).get('total_divine') or 0
-        rows.append({'name': name, 'delta': after - before, 'total_divine': after})
-    rows.sort(key=lambda row: abs(row['delta']), reverse=True)
+        before = left.get(name) or {}
+        after = right.get(name) or {}
+        computed_before = before.get('total_divine') or 0
+        computed_after = after.get('total_divine') or 0
+        listed_before = before.get('theoretical_divine') or 0
+        listed_after = after.get('theoretical_divine') or 0
+        rows.append({
+            'name': name,
+            'delta': computed_after - computed_before,
+            'theoretical_delta': listed_after - listed_before,
+            'item_delta': int(after.get('count') or 0) - int(before.get('count') or 0),
+            'total_divine': computed_after,
+            'theoretical_divine': listed_after,
+        })
+    rows.sort(key=lambda row: max(abs(row['delta']), abs(row['theoretical_delta'])), reverse=True)
     return rows
 
 

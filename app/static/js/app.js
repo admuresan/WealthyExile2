@@ -17,11 +17,13 @@
     selectedSnap: '',
     compareSnap: '',
     diffRows: [],
+    diffKind: '',
     displayCurrency: 'appropriate',
     chartWidth: null,
     chartHeight: null,
     rates: {},
     pricesRefreshedAt: null,
+    cache: null,
     sort: {
       stash: { key: 'total_divine', dir: 'desc' },
       unpriced: { key: 'display_name', dir: 'asc' },
@@ -250,6 +252,30 @@
     return fmtTotal(value, true);
   }
 
+  function itemIfSold(item) {
+    if (!item) return 0;
+    if (item.listed_divine != null && item.listed_divine !== '') return Number(item.listed_divine) || 0;
+    return Number(item.total_divine) || 0;
+  }
+
+  function tabIfSold(tab) {
+    if (tab && tab.theoretical_divine != null && tab.theoretical_divine !== '') {
+      return Number(tab.theoretical_divine) || 0;
+    }
+    const name = tab && tab.name;
+    const rows = [].concat(state.matched.priced || [], state.matched.unpriced || []);
+    return rows
+      .filter((row) => (row.tab || 'Unknown') === name)
+      .reduce((sum, row) => sum + itemIfSold(row), 0);
+  }
+
+  function fmtWithListed(computed, listed, signed) {
+    const main = signed ? fmtDelta(computed) : fmtTotal(computed);
+    if (listed == null || listed === '') return main;
+    const bracket = signed ? fmtDelta(listed) : fmtTotal(listed);
+    return `${main} <span class="sold-wealth">(${bracket})</span>`;
+  }
+
   function fmtDivinePerHour(value) {
     if (value === null || value === undefined || value === '') return '—';
     const num = Number(value);
@@ -265,9 +291,99 @@
     return Number(value) < 0 ? 'delta-down' : 'delta-up';
   }
 
+  function emptyCache() {
+    return {
+      client_id: '',
+      settings: {},
+      listings: { scanned_at: null, tabs: [], items: [] },
+      matched: { matched_at: null, priced: [], unpriced: [], tabs: [], totals: {} },
+      snapshots: [],
+      manuals: {},
+      overrides: {},
+    };
+  }
+
+  function newClientId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'we2-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+  }
+
+  function openCacheDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const request = indexedDB.open('wealthyexile2', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function loadBrowserCache() {
+    const fallback = emptyCache();
+    try {
+      const db = await openCacheDb();
+      const stored = await new Promise((resolve, reject) => {
+        const tx = db.transaction('cache', 'readonly');
+        const request = tx.objectStore('cache').get('browser');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return Object.assign(fallback, stored && typeof stored === 'object' ? stored : {});
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  async function saveBrowserCache(cache) {
+    try {
+      const db = await openCacheDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('cache', 'readwrite');
+        tx.objectStore('cache').put(cache, 'browser');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (err) {
+      /* Keep the in-memory cache if the browser store is unavailable. */
+    }
+  }
+
+  async function rememberCache(cache) {
+    const next = Object.assign(emptyCache(), cache && typeof cache === 'object' ? cache : {});
+    next.client_id = (state.cache && state.cache.client_id) || next.client_id || newClientId();
+    state.cache = next;
+    await saveBrowserCache(next);
+  }
+
   async function api(path, options) {
-    const response = await fetch((window.WE2_ROOT || '') + path, options);
+    options = options || {};
+    const method = String(options.method || 'GET').toUpperCase();
+    let url = path;
+    if (!state.cache) state.cache = emptyCache();
+    if (!state.cache.client_id) state.cache.client_id = newClientId();
+    if (path.indexOf('/api/scan-status') === 0) {
+      url += (path.indexOf('?') >= 0 ? '&' : '?') + 'client_id=' + encodeURIComponent(state.cache.client_id);
+    }
+    if (method === 'POST') {
+      const body = options.body ? JSON.parse(options.body) : {};
+      body.cache = state.cache;
+      body.client_id = state.cache.client_id;
+      options.body = JSON.stringify(body);
+      options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+    }
+    const response = await fetch((window.WE2_ROOT || '') + url, options);
     const data = await response.json();
+    if (data.cache) await rememberCache(data.cache);
+    if (data.live && data.live.cache) await rememberCache(data.live.cache);
+    if (data.result && data.result.cache) await rememberCache(data.result.cache);
     if (!response.ok || data.ok === false) throw new Error(data.error || 'Request failed');
     return data;
   }
@@ -459,7 +575,7 @@
     list.innerHTML = '';
     (state.matched.tabs || []).forEach((tab, index) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span><i class="tab-pill" style="background:${TAB_COLORS[index % TAB_COLORS.length]}">${escapeHtml((tab.name || '?').slice(0, 2))}</i> ${escapeHtml(tab.name)}</span><b>${fmtTotal(tab.total_divine)}</b>`;
+      li.innerHTML = `<span><i class="tab-pill" style="background:${TAB_COLORS[index % TAB_COLORS.length]}">${escapeHtml((tab.name || '?').slice(0, 2))}</i> ${escapeHtml(tab.name)}</span><b>${fmtWithListed(tab.total_divine, tabIfSold(tab))}</b>`;
       list.appendChild(li);
     });
   }
@@ -492,7 +608,7 @@
     const allChecked = names.length > 0 && names.every((name) => state.selectedTabs.has(name));
     const all = document.createElement('li');
     all.className = allChecked ? 'active' : '';
-    all.innerHTML = `${tabFilterLabel(content.all_tabs || 'All tabs', allChecked, '__all__')}<b>${fmtTotal((state.matched.totals || {}).divine || 0)}</b>`;
+    all.innerHTML = `${tabFilterLabel(content.all_tabs || 'All tabs', allChecked, '__all__')}<b>${fmtWithListed((state.matched.totals || {}).divine || 0, (state.matched.totals || {}).theoretical_divine)}</b>`;
     const allBox = all.querySelector('input');
     allBox.indeterminate = !allChecked && names.some((name) => state.selectedTabs.has(name));
     allBox.addEventListener('change', () => {
@@ -512,7 +628,7 @@
       li.className = checked ? 'active' : '';
       li.style.background = TAB_COLORS[index % TAB_COLORS.length];
       li.style.color = '#151515';
-      li.innerHTML = `${tabFilterLabel(tab.name, checked, tab.name)}<b>${fmtTotal(tab.total_divine)}</b>`;
+      li.innerHTML = `${tabFilterLabel(tab.name, checked, tab.name)}<b>${fmtWithListed(tab.total_divine, tabIfSold(tab))}</b>`;
       const box = li.querySelector('input');
       box.addEventListener('change', () => {
         if (box.checked) state.selectedTabs.add(tab.name);
@@ -532,11 +648,15 @@
   function sortRows(rows, spec) {
     const copy = rows.slice();
     copy.sort((a, b) => {
-      const av = a[spec.key];
-      const bv = b[spec.key];
+      let av = a[spec.key];
+      let bv = b[spec.key];
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
+      if (spec.key === 'change_divine') {
+        av = Math.abs(Number(a.change_theoretical) || 0) > Math.abs(Number(av) || 0) ? a.change_theoretical : av;
+        bv = Math.abs(Number(b.change_theoretical) || 0) > Math.abs(Number(bv) || 0) ? b.change_theoretical : bv;
+      }
       if (typeof av === 'number' && typeof bv === 'number') return spec.dir === 'asc' ? av - bv : bv - av;
       return spec.dir === 'asc' ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
     });
@@ -685,8 +805,10 @@
       (state.snapshots || []).forEach((snap) => {
         const li = document.createElement('li');
         li.className = snap.id === state.selectedSnap ? 'active' : '';
+        if (snap.kind === 'prices') li.classList.add('pricing-update');
         const value = snap.delta == null ? fmtTotal(snap.divine) : fmtDelta(snap.delta);
-        li.innerHTML = `<span title="${escapeHtml(fmtTime(snap.created_at))}">${escapeHtml(fmtAgo(snap.created_at))}</span><b class="${deltaClass(snap.delta)}">${value}</b>`;
+        const kind = snap.kind === 'prices' ? `<i class="snap-kind">${escapeHtml(content.pricing_update || 'Pricing update')}</i>` : '';
+        li.innerHTML = `<span title="${escapeHtml(fmtTime(snap.created_at))}">${kind}${escapeHtml(fmtAgo(snap.created_at))}</span><b class="${deltaClass(snap.delta)}">${value}</b>`;
         if (canDelete) {
           const del = document.createElement('button');
           del.type = 'button';
@@ -734,7 +856,11 @@
   async function loadDiff() {
     if (!state.selectedSnap || !state.compareSnap) return;
     try {
-      const data = await api(`/api/snapshots/diff?earlier=${encodeURIComponent(state.compareSnap)}&later=${encodeURIComponent(state.selectedSnap)}`);
+      const data = await api('/api/snapshots/diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ earlier: state.compareSnap, later: state.selectedSnap }),
+      });
       renderDiff(data.diff);
     } catch (err) {
       setStatus(err.message, false);
@@ -742,6 +868,7 @@
   }
 
   function clearDiff() {
+    if ($('snap-kind')) $('snap-kind').textContent = '—';
     $('snap-start').textContent = '—';
     $('snap-end').textContent = '—';
     $('snap-duration').textContent = '—';
@@ -753,6 +880,7 @@
     $('snap-div-hr').className = '';
     $('snap-breakdown').innerHTML = '';
     state.diffRows = [];
+    state.diffKind = '';
     renderDiffTable();
   }
 
@@ -774,6 +902,12 @@
   }
 
   function renderDiff(diff) {
+    const pricing = (diff.kind || (diff.later && diff.later.kind)) === 'prices';
+    if ($('snap-kind')) {
+      $('snap-kind').textContent = pricing
+        ? (content.pricing_update || 'Pricing update')
+        : (content.snapshot || 'Snapshot');
+    }
     $('snap-start').textContent = fmtTime(diff.earlier.created_at);
     $('snap-end').textContent = fmtTime(diff.later.created_at);
     $('snap-duration').textContent = formatDuration(diff.duration_seconds);
@@ -787,10 +921,13 @@
     breakdown.innerHTML = '';
     (diff.tab_breakdown || []).forEach((tab) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span>${escapeHtml(tab.name)}</span><b class="${deltaClass(tab.delta)}">${fmtDelta(tab.delta)}</b>`;
+      const listedDelta = tab.theoretical_delta;
+      const showListed = listedDelta != null && Number(listedDelta) !== Number(tab.delta || 0);
+      li.innerHTML = `<span>${escapeHtml(tab.name)}</span><b class="${deltaClass(showListed ? listedDelta : tab.delta)}">${fmtWithListed(tab.delta, showListed ? listedDelta : null, true)}</b>`;
       breakdown.appendChild(li);
     });
     state.diffRows = diff.rows || [];
+    state.diffKind = pricing ? 'prices' : 'listings';
     renderDiffTable();
     if (window.refreshTutorial) window.refreshTutorial();
   }
@@ -801,27 +938,37 @@
     body.innerHTML = '';
     const rows = sortRows(state.diffRows.filter((row) => {
       const qty = Number(row.quantity_delta) || 0;
-      if (!qty) return false;
-      return !filter || (row.display_name || '').toLowerCase().includes(filter);
+      const priceChanged = row.status === 'price';
+      if (!qty && !priceChanged) return false;
+      return !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter);
     }), state.sort.snapshots);
     rows.forEach((row) => {
       const tr = document.createElement('tr');
       const qty = Number(row.quantity_delta) || 0;
+      const priceChanged = row.status === 'price';
       const lost = qty < 0;
-      const label = lost ? (content.lost || 'Lost') : (content.gained || 'Gained');
+      const label = priceChanged
+        ? (content.price_changed || 'Price')
+        : (lost ? (content.lost || 'Lost') : (content.gained || 'Gained'));
+      const qtyText = priceChanged ? String(row.quantity_after || 0) : ((qty > 0 ? '+' : '') + qty);
+      const listedChanged = row.change_theoretical != null && Number(row.change_theoretical) !== Number(row.change_divine || 0);
+      const changeValue = listedChanged ? row.change_theoretical : row.change_divine;
       tr.innerHTML = `
         <td>${escapeHtml(row.display_name || '')}</td>
-        <td class="${deltaClass(qty)}">${escapeHtml(label)}</td>
-        <td class="${deltaClass(qty)}">${(qty > 0 ? '+' : '') + qty}</td>
+        <td class="${priceChanged ? deltaClass(changeValue) : deltaClass(qty)}">${escapeHtml(label)}</td>
+        <td class="${priceChanged ? '' : deltaClass(qty)}">${qtyText}</td>
         <td>${fmtTriple(row.price, row)}</td>
-        <td class="${deltaClass(row.change_divine)}">${fmtDelta(row.change_divine)}</td>`;
+        <td class="${deltaClass(changeValue)}">${fmtWithListed(row.change_divine, listedChanged ? row.change_theoretical : null, true)}</td>`;
       body.appendChild(tr);
     });
     if (!rows.length) {
       const tr = document.createElement('tr');
-      const message = (!state.compareSnap || state.selectedSnap === state.compareSnap)
+      const first = !state.compareSnap || state.selectedSnap === state.compareSnap;
+      const message = first
         ? (content.empty_snapshot_first || 'This is the first snapshot, so there is no previous snapshot to compare.')
-        : (content.empty_snapshot_diff || 'No items were lost or gained between these snapshots.');
+        : (state.diffKind === 'prices'
+          ? (content.empty_snapshot_prices || 'No item prices changed in this pricing update.')
+          : (content.empty_snapshot_diff || 'No items were lost or gained between these snapshots.'));
       tr.innerHTML = `<td colspan="5" class="empty">${escapeHtml(message)}</td>`;
       body.appendChild(tr);
     }
@@ -833,7 +980,7 @@
     const active = document.activeElement;
     if (active && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
     try {
-      const payload = await api('/api/state');
+      const payload = await api('/api/state', { method: 'POST' });
       const refreshed = payload.prices && payload.prices.refreshed_at;
       if (refreshed && refreshed !== state.pricesRefreshedAt) applyState(payload);
     } catch (err) {
@@ -1130,14 +1277,30 @@
     renderSnapshotLists();
     refreshOpenPagePrices();
   }, 30000);
-  api('/api/state').then(applyState).catch((err) => setStatus(err.message, false));
-  api('/api/scan-status').then((job) => {
-    if (job.running) {
-      showScanStatus(job);
-      pollScan().catch((err) => setStatus(err.message, false));
-    } else if (job.error || job.stopped) {
-      showScanStatus(job);
-      if (job.result) applyState(job.result);
+  async function boot() {
+    try {
+      state.cache = await loadBrowserCache();
+      if (!state.cache.client_id) {
+        state.cache.client_id = newClientId();
+        await saveBrowserCache(state.cache);
+      }
+      const payload = await api('/api/state', { method: 'POST' });
+      applyState(payload);
+    } catch (err) {
+      setStatus(err.message, false);
     }
-  }).catch(() => {});
+    try {
+      const job = await api('/api/scan-status');
+      if (job.running) {
+        showScanStatus(job);
+        pollScan().catch((err) => setStatus(err.message, false));
+      } else if (job.error || job.stopped) {
+        showScanStatus(job);
+        if (job.result) applyState(job.result);
+      }
+    } catch (err) {
+      /* Keep the loaded page if scan status is unavailable. */
+    }
+  }
+  boot();
 })();

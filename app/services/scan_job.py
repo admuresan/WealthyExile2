@@ -1,5 +1,6 @@
 # Read ARCHITECTURE.md before making changes.
 """Background listing scan so the UI can show progress, stop, and inspect errors."""
+import copy
 import threading
 
 from app.services import store
@@ -32,14 +33,52 @@ _JOB = {
     'stopped': False,
     'result': None,
     'live': None,
+    'client_id': None,
 }
 
 
-def job_status():
-    """Return a copy of the current scan job for polling."""
+def _owns_job(client_id):
+    owner = _JOB.get('client_id')
+    return bool(owner) and owner == (client_id or '')
+
+
+def _public_status():
+    return {
+        'ok': True,
+        'running': False,
+        'cancel': False,
+        'mode': None,
+        'exist': None,
+        'found': 0,
+        'percent': 0.0,
+        'eta_seconds': None,
+        'message': '',
+        'error': False,
+        'error_detail': None,
+        'stopped': False,
+        'result': None,
+        'live': None,
+        'activity': '',
+        'activity_kind': '',
+        'wait_until': 0,
+        'wait_seconds': 0,
+    }
+
+
+def scan_running():
+    """Return whether any browser currently has a scan in progress."""
     with _LOCK:
+        return bool(_JOB.get('running'))
+
+
+def job_status(client_id=None):
+    """Return scan status for the browser that started the job."""
+    with _LOCK:
+        if _JOB.get('client_id') and not _owns_job(client_id):
+            return _public_status()
         payload = dict(_JOB)
         payload['ok'] = True
+        payload.pop('client_id', None)
     activity = current_trade_activity()
     payload['activity'] = activity.get('text') or ''
     payload['activity_kind'] = activity.get('kind') or ''
@@ -48,10 +87,12 @@ def job_status():
     return payload
 
 
-def reset_job():
+def reset_job(client_id=None):
     """Clear finished scan job state after the cache is wiped."""
     with _LOCK:
         if _JOB['running']:
+            if _JOB.get('client_id') and not _owns_job(client_id):
+                raise ValueError('A scan is already running')
             raise ValueError('Stop the scan before clearing the cache')
         _JOB.update({
             'running': False,
@@ -67,30 +108,35 @@ def reset_job():
             'stopped': False,
             'result': None,
             'live': None,
+            'client_id': None,
         })
-    return job_status()
+    return job_status(client_id)
 
 
-def request_stop():
+def request_stop(client_id=None):
     """Ask the running scan to stop at the next wait or request."""
     with _LOCK:
-        running = bool(_JOB['running'])
+        running = bool(_JOB['running']) and _owns_job(client_id)
         if running:
             _JOB['cancel'] = True
             _JOB['message'] = _JOB.get('message') or 'Stopping scan…'
     if running:
         set_trade_activity('stop', 'Stopping scan')
-    return job_status()
+    return job_status(client_id)
 
 
-def start_scan(mode, account, league, match_after=True, refresh_if_needed=False):
+def start_scan(mode, account, league, match_after=True, refresh_if_needed=False, client_id=None):
     """Start a full scan, update, or scan-and-match job."""
     account = (account or '').strip()
     league = (league or '').strip()
+    client_id = (client_id or '').strip()
     if not account:
         raise ValueError('Account name is required')
     if not league:
         raise ValueError('League is required')
+    if not client_id:
+        raise ValueError('Browser cache id is required')
+    cache = copy.deepcopy(store.export_workspace())
     with _LOCK:
         if _JOB['running']:
             raise ValueError('A scan is already running')
@@ -108,17 +154,18 @@ def start_scan(mode, account, league, match_after=True, refresh_if_needed=False)
             'stopped': False,
             'result': None,
             'live': None,
+            'client_id': client_id,
         })
     global _SCAN_SNAPSHOT_ID
     _SCAN_SNAPSHOT_ID = None
     set_trade_activity('start', 'Starting scan')
     thread = threading.Thread(
         target=_run_scan,
-        args=(mode, account, league, match_after, refresh_if_needed),
+        args=(mode, account, league, match_after, refresh_if_needed, cache),
         daemon=True,
     )
     thread.start()
-    return job_status()
+    return job_status(client_id)
 
 
 def _cancelled():
@@ -147,6 +194,7 @@ def _record_scan_snapshot(matched):
         replace_id=_SCAN_SNAPSHOT_ID,
         merge_items=False,
         append=not _SCAN_SNAPSHOT_ID,
+        kind='listings',
     )
     _SCAN_SNAPSHOT_ID = snapshot.get('id')
 
@@ -164,7 +212,8 @@ def _on_update(listings):
             _JOB['live'] = live
 
 
-def _run_scan(mode, account, league, match_after, refresh_if_needed):
+def _run_scan(mode, account, league, match_after, refresh_if_needed, cache):
+    store.begin_workspace(cache)
     set_cancel_check(_cancelled)
     found = 0
     try:
@@ -245,6 +294,7 @@ def _run_scan(mode, account, league, match_after, refresh_if_needed):
     finally:
         set_cancel_check(None)
         clear_trade_activity()
+        store.end_workspace()
 
 
 def _current_found():
@@ -264,4 +314,5 @@ def _action_payload(matched, listings=None):
     }
     if listings is not None:
         payload['listings'] = listings
+    payload['cache'] = store.export_workspace()
     return payload

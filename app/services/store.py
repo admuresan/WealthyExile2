@@ -1,11 +1,21 @@
 # Read ARCHITECTURE.md before making changes.
-"""JSON persistence for settings, listings, prices, manuals, and snapshots."""
+"""JSON persistence for shared market data and per-browser user cache."""
 import json
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 _LOCK = threading.Lock()
+_LOCAL = threading.local()
+
+USER_FILES = {
+    'settings.json',
+    'listings.json',
+    'matched.json',
+    'snapshots.json',
+    'manual_prices.json',
+    'price_overrides.json',
+}
 
 DEFAULT_SETTINGS = {
     'account': '',
@@ -69,8 +79,52 @@ def _path(name):
     return cache_dir() / name
 
 
+def begin_workspace(payload=None):
+    """Load one browser cache into this thread. User data is not read from disk."""
+    payload = payload if isinstance(payload, dict) else {}
+    _LOCAL.workspace = {
+        'settings.json': payload.get('settings') if isinstance(payload.get('settings'), dict) else {},
+        'listings.json': payload.get('listings') if isinstance(payload.get('listings'), dict) else {
+            'scanned_at': None, 'tabs': [], 'items': [],
+        },
+        'matched.json': payload.get('matched') if isinstance(payload.get('matched'), dict) else {
+            'matched_at': None, 'priced': [], 'unpriced': [], 'tabs': [], 'totals': {},
+        },
+        'snapshots.json': payload.get('snapshots') if isinstance(payload.get('snapshots'), list) else [],
+        'manual_prices.json': payload.get('manuals') if isinstance(payload.get('manuals'), dict) else {},
+        'price_overrides.json': payload.get('overrides') if isinstance(payload.get('overrides'), dict) else {},
+    }
+    return _LOCAL.workspace
+
+
+def export_workspace():
+    """Return the browser cache for the current thread."""
+    workspace = getattr(_LOCAL, 'workspace', None) or {}
+    return {
+        'settings': load_settings() if workspace else dict(DEFAULT_SETTINGS),
+        'listings': workspace.get('listings.json') or {'scanned_at': None, 'tabs': [], 'items': []},
+        'matched': workspace.get('matched.json') or {
+            'matched_at': None, 'priced': [], 'unpriced': [], 'tabs': [], 'totals': {},
+        },
+        'snapshots': workspace.get('snapshots.json') or [],
+        'manuals': workspace.get('manual_prices.json') or {},
+        'overrides': workspace.get('price_overrides.json') or {},
+    }
+
+
+def end_workspace():
+    """Drop the thread-local browser cache."""
+    _LOCAL.workspace = None
+
+
 def read_json(name, default):
-    """Read a JSON file or return default when missing or invalid."""
+    """Read shared disk cache, or the current browser workspace for user data."""
+    if name in USER_FILES:
+        workspace = getattr(_LOCAL, 'workspace', None)
+        if not workspace or name not in workspace:
+            return default
+        data = workspace.get(name)
+        return default if data is None else data
     path = _path(name)
     if not path.exists():
         return default
@@ -82,7 +136,13 @@ def read_json(name, default):
 
 
 def write_json(name, data):
-    """Atomically write a JSON file."""
+    """Write shared disk cache, or the current browser workspace for user data."""
+    if name in USER_FILES:
+        workspace = getattr(_LOCAL, 'workspace', None)
+        if workspace is None:
+            raise RuntimeError('User cache is stored in the browser, not on the server')
+        workspace[name] = data
+        return
     path = _path(name)
     tmp = path.with_suffix(path.suffix + '.tmp')
     with _LOCK:

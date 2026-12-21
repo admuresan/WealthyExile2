@@ -6,9 +6,8 @@ import time
 
 from app.services import store
 from app.services.http_client import HttpError
-from app.services.matcher import match_current
 from app.services.prices import prices_are_fresh, refresh_prices
-from app.services.scan_job import job_status
+from app.services.scan_job import scan_running
 
 CHECK_SECONDS = 60
 START_DELAY_SECONDS = 20
@@ -48,11 +47,11 @@ def scheduler_status():
 
 def maybe_auto_refresh():
     """Refresh prices when a league is saved and the last download is at least an hour old."""
-    settings = store.load_settings()
-    league = (settings.get('league') or '').strip()
+    prices = store.load_prices()
+    league = (prices.get('league') or '').strip()
     if not league:
         return False
-    if job_status().get('running'):
+    if scan_running():
         return False
     if prices_are_fresh(league):
         return False
@@ -66,8 +65,6 @@ def maybe_auto_refresh():
     try:
         print(f'auto price refresh starting for {league}', flush=True)
         refresh_prices(league)
-        if not job_status().get('running'):
-            match_current()
         print('auto price refresh finished', flush=True)
         return True
     except (ValueError, HttpError, OSError) as exc:

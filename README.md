@@ -49,7 +49,7 @@ python launch_dev.py
 
 After the server starts, open [http://127.0.0.1:6012](http://127.0.0.1:6012). On first load the account and league fields are empty. Enter the account name exactly as it appears on the trade site, including the `#tag`, choose the league, save, then run a full scan.
 
-Downloaded listings, prices, settings, manuals, overrides, and snapshots stay in the local `cache/` folder. That folder is git-ignored.
+poe.ninja prices, league lists, trade filters, and rate-limit state stay in the local `cache/` folder. Account settings, listings, matched wealth, snapshots, manuals, and overrides stay in this browser. The `cache/` folder is git-ignored.
 
 ## Host on the BlackGrid server
 
@@ -59,7 +59,7 @@ From this project folder:
 bash deploy.sh
 ```
 
-The script copies the app to `/BlackGrid/wealthyexile2` on the home server, keeps any existing server cache, installs a systemd service, and starts the tracker on port **6012**. After it is registered in AppManager, open [http://192.168.2.86/wealthyexile2/](http://192.168.2.86/wealthyexile2/).
+The script copies the app to `/BlackGrid/wealthyexile2` on the home server, keeps shared market cache files, installs a systemd service, and starts the tracker on port **6012**. After it is registered in AppManager, open [http://192.168.2.86/wealthyexile2/](http://192.168.2.86/wealthyexile2/). Each browser keeps its own stash data.
 
 ## Make your tabs visible
 
@@ -81,18 +81,18 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 1. Mark only the tabs you actually want tracked as public.
 2. Run **Scan listings** or **Scan and match** once at the start. Hover those buttons for the same warning: they are long processes and belong at the beginning.
 3. After that first full scan, use **Update** about once a day, or after a listing, reprice, or sale. Update looks at recent listings and rechecks the ids already stored, so it is the preferred follow-up.
-4. Prices refresh automatically about once an hour while the app is running. Use **Refresh prices** when you want a sooner update. That step does not rescan listings.
+4. Prices refresh automatically about once an hour while the app is running. Use **Refresh prices** when you want a sooner update. That step does not rescan listings. If item values change, Snapshots shows a Pricing update with the items whose prices moved.
 5. Run another full scan only when you make new tabs public, or when the last scan is older than the trade site’s longest listed-time filter.
 
 ## What the app does
 
 - **Scan listings** searches the trade site for every public listing posted by the saved account, including unpriced items, and discovers tab names from those listings.
 - **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search.
-- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour.
+- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour. When item values change, the app stores a Pricing update snapshot.
 - **Scan and match** runs a full listing scan, refreshes prices if needed, matches items by name, and stores a snapshot.
-- The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table.
+- The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table. Each tab total shows the computed value, then the if-sold listed total in brackets.
 - Min unit and Min total hide items below the amount you enter, converting through Chaos, Exalted, or Divine.
-- Snapshots compare the selected scan with the previous one. The summary shows the time between those snapshots, the wealth change, and the divine per hour that change represents. The table lists only items that were lost or gained.
+- Snapshots compare the selected scan with the previous one. Listing snapshots are labeled by age. Price refreshes appear as Pricing update. The summary shows the time between those snapshots, the wealth change, and the divine per hour that change represents. A listing snapshot lists items that were lost or gained, including unpriced items. A Pricing update also lists items whose prices changed. If an unpriced item has a listing price, that listed value is shown in the change. The app keeps the 10 most recent listing snapshots and the 10 most recent pricing updates.
 - Prices shows poe.ninja values by category. You can save an override in Exalted, Chaos, or Divine.
 - Unpriced holds items with no ninja match, usually rares. You can save a manual price in Exalted, Chaos, or Divine.
 - Help opens a small menu. **Tutorial** walks through the page. **Readme** opens this document.
@@ -120,7 +120,8 @@ Update avoids that full rediscovery. It uses the smallest listed-time filter tha
 - Trade search returns 100 ids at a time, so large public accounts need many repeated searches.
 - Full scans are long. Rate-limit waits can make them longer than the table below.
 - poe.ninja prices cover catalog items. Rares and other unmatched items need a manual price if they should count toward wealth.
-- The app tracks listed wealth for one saved account and league at a time.
+- The app tracks listed wealth for one saved account and league at a time, in the browser that saved them.
+- A different browser, or a cleared browser store, starts empty and needs its own scan.
 - Scan requests use a 30-second timeout. A stopped or failed scan keeps the listings already fetched.
 
 ## Approximate full-scan time
@@ -145,8 +146,9 @@ A daily **Update** after the first full scan is usually much shorter, because it
 ## Notes
 
 - Price overrides on the Prices tab stay in place when poe.ninja values refresh.
-- Drag the chart corner to resize it. The size is kept after reload or restart.
+- Drag the chart corner to resize it. The size is kept in this browser after reload.
 - Next to the chart, Rates shows exalted to chaos, exalted to divine, and chaos to divine. Convert turns a typed amount from one of those currencies into another.
 - Delete on the Snapshots tab removes that snapshot and restores the previous remaining scan if that snapshot was the latest one.
-- Settings has Clear cache, which removes saved snapshots, listing ids, and matched scan data. Account settings, prices, manuals, and overrides stay in place.
+- Snapshot history keeps 10 listing snapshots and 10 pricing updates. Older snapshots are dropped, and current listed items stay in the stash even if they last changed earlier.
+- Settings has Clear cache, which removes this browser's saved snapshots, listing ids, and matched scan data. Account settings, prices, manuals, and overrides stay in place.
 - poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. PoE 2 economy data on poe.ninja updates about hourly, so the automatic refresh waits at least an hour between downloads and fetches categories one at a time.

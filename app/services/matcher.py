@@ -167,10 +167,10 @@ def set_price_override(item_key, amount, currency='divine'):
     else:
         overrides[key] = stored
     store.save_overrides(overrides)
-    return match_current()
+    return match_current(kind='prices')
 
 
-def match_current(snapshot=True):
+def match_current(snapshot=True, kind='listings'):
     """Join the latest listings and prices, apply manuals, and snapshot."""
     listings = store.load_listings()
     prices = store.load_prices()
@@ -211,7 +211,7 @@ def match_current(snapshot=True):
     }
     store.save_matched(payload)
     if snapshot and listings.get('items'):
-        record_snapshot(payload)
+        record_snapshot(payload, kind=kind)
     return payload
 
 
@@ -227,7 +227,7 @@ def set_manual_price(item_key, amount, currency='divine'):
     else:
         manuals[key] = stored
     store.save_manuals(manuals)
-    return match_current()
+    return match_current(kind='prices')
 
 
 def item_key(item):
@@ -367,6 +367,14 @@ def _listed_to_divine(item, rates):
     return None
 
 
+def _item_if_sold(item):
+    """Listed price when present, otherwise the computed item value."""
+    listed = item.get('listed_divine')
+    if listed is not None:
+        return float(listed)
+    return float(item.get('total_divine') or 0)
+
+
 def _tab_totals(priced, unpriced):
     tabs = {}
     for item in priced + unpriced:
@@ -377,8 +385,14 @@ def _tab_totals(priced, unpriced):
             'priced': 0,
             'unpriced': 0,
             'total_divine': 0.0,
+            'listed_divine': 0.0,
+            'theoretical_divine': 0.0,
         })
         tabs[name]['count'] += 1
+        listed = item.get('listed_divine')
+        if listed is not None:
+            tabs[name]['listed_divine'] += float(listed)
+        tabs[name]['theoretical_divine'] += _item_if_sold(item)
         if item.get('total_divine') is None:
             tabs[name]['unpriced'] += 1
         else:

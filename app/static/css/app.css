@@ -105,13 +105,13 @@ main { padding: 16px 18px 36px; }
 .hero.chart-sized .wealth-panel { width: max-content; max-width: 100%; }
 .hero .panel-head { margin-bottom: 4px; }
 .hero .panel h2 { font-size: 14px; }
-.stash-layout { grid-template-columns: 240px minmax(0, 1fr); }
+.stash-layout { grid-template-columns: 340px minmax(0, 1fr); }
 .panel { background: var(--panel); border: 1px solid #2c2c2c; border-radius: 6px; padding: 12px; }
 .panel-head, .table-toolbar { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 8px; }
 .panel h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .wealth-total { display: flex; gap: 8px; align-items: center; }
 .wealth-total b { font-size: 20px; }
-.sold-wealth { color: var(--muted); font-size: 14px; font-weight: 600; }
+.sold-wealth { color: inherit; font-size: 14px; font-weight: 600; }
 .currency-pick { margin: 0; }
 #display-currency { min-width: 0; width: auto; padding: 3px 6px; font-size: 12px; }
 .price-stack { display: flex; flex-direction: column; gap: 1px; line-height: 1.15; font-size: 12px; }
@@ -141,6 +141,12 @@ tbody tr:hover { background: var(--panel-2); }
   padding: 7px 8px; border-radius: 4px; cursor: pointer; margin-bottom: 4px;
 }
 .snap-list li span { white-space: normal; line-height: 1.2; }
+.snap-kind {
+  display: block;
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 600;
+}
 .snap-delete {
   flex: 0 0 auto;
   background: transparent;
@@ -151,6 +157,7 @@ tbody tr:hover { background: var(--panel-2); }
   font-size: 12px;
 }
 .snap-delete:hover { text-decoration: underline; }
+.snap-list li.pricing-update { background: #2a261c; }
 .color-list li.active, .snap-list li.active { outline: 1px solid #6aa4cc; }
 .tab-check { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
 .tab-check input { min-width: 0; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: #1d4f73; }
@@ -159,6 +166,8 @@ tbody tr:hover { background: var(--panel-2); }
 .side-btn { background: #2a2a2a; }
 .breakdown-list { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; }
 .breakdown-list li { display: flex; justify-content: space-between; gap: 8px; color: #ddd; font-size: 13px; }
+.color-list li b, .breakdown-list li b { white-space: nowrap; flex: 0 0 auto; }
+.color-list .sold-wealth, .breakdown-list .sold-wealth { font-size: 12px; font-weight: 600; }
 .hero .tab-pill { min-width: 18px; height: 18px; font-size: 11px; }
 .empty { color: var(--muted); }
 .hidden { display: none; }

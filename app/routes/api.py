@@ -1,6 +1,6 @@
 # Read ARCHITECTURE.md before making changes.
 """JSON API for settings, scans, prices, matching, and snapshots."""
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from app.content import CONTENT
 from app.services import store
@@ -20,17 +20,54 @@ def _error(message, status=400):
     return jsonify({'ok': False, 'error': str(message)}), status
 
 
+def _payload():
+    return request.get_json(silent=True) or {}
+
+
+def _client_id():
+    payload = _payload()
+    return str(payload.get('client_id') or request.args.get('client_id') or '').strip()
+
+
+@bp.before_request
+def load_browser_cache():
+    """Load this browser's personal cache for write requests."""
+    g.browser_workspace = False
+    if request.method != 'POST':
+        return None
+    cache = _payload().get('cache')
+    store.begin_workspace(cache if isinstance(cache, dict) else {})
+    g.browser_workspace = True
+    return None
+
+
+@bp.after_request
+def attach_browser_cache(response):
+    """Return the updated personal cache so the browser can store it."""
+    try:
+        if getattr(g, 'browser_workspace', False) and response.is_json:
+            data = response.get_json(silent=True)
+            if isinstance(data, dict):
+                data['cache'] = store.export_workspace()
+                response.set_data(current_app.json.dumps(data))
+    finally:
+        if getattr(g, 'browser_workspace', False):
+            store.end_workspace()
+            g.browser_workspace = False
+    return response
+
+
 @bp.route('/content')
 def content():
     return jsonify(CONTENT)
 
 
-@bp.route('/state')
+@bp.route('/state', methods=['GET', 'POST'])
 def state():
     settings = store.load_settings()
     listings = store.load_listings()
     prices = store.load_prices()
-    matched = store.load_matched()
+    matched = _maybe_rematch() if request.method == 'POST' else store.load_matched()
     leagues = _league_options(settings)
     return jsonify({
         'ok': True,
@@ -59,7 +96,7 @@ def state():
 @bp.route('/clear-cache', methods=['POST'])
 def clear_cache():
     try:
-        reset_job()
+        reset_job(_client_id())
         result = clear_scan_cache()
         listings = result.get('listings') or {}
         prices = store.load_prices()
@@ -128,7 +165,7 @@ def scan_listings():
     account = (payload.get('account') or settings.get('account') or '').strip()
     league = (payload.get('league') or settings.get('league') or '').strip()
     try:
-        return jsonify(start_scan('full', account, league, match_after=True))
+        return jsonify(start_scan('full', account, league, match_after=True, client_id=_client_id()))
     except ValueError as exc:
         return _error(exc)
 
@@ -140,19 +177,19 @@ def update_listings():
     account = (payload.get('account') or settings.get('account') or '').strip()
     league = (payload.get('league') or settings.get('league') or '').strip()
     try:
-        return jsonify(start_scan('update', account, league, match_after=True))
+        return jsonify(start_scan('update', account, league, match_after=True, client_id=_client_id()))
     except ValueError as exc:
         return _error(exc)
 
 
 @bp.route('/scan-status')
 def scan_status():
-    return jsonify(job_status())
+    return jsonify(job_status(_client_id()))
 
 
 @bp.route('/scan-stop', methods=['POST'])
 def scan_stop():
-    return jsonify(request_stop())
+    return jsonify(request_stop(_client_id()))
 
 
 @bp.route('/refresh-prices', methods=['POST'])
@@ -162,7 +199,7 @@ def prices_refresh():
     league = (payload.get('league') or settings.get('league') or '').strip()
     try:
         prices = refresh_prices(league)
-        matched = match_current()
+        matched = match_current(kind='prices')
         payload = _action_payload(matched)
         payload['prices'] = {
             'refreshed_at': prices.get('refreshed_at'),
@@ -189,6 +226,7 @@ def scan_and_match():
             league,
             match_after=True,
             refresh_if_needed=True,
+            client_id=_client_id(),
         ))
     except ValueError as exc:
         return _error(exc)
@@ -220,10 +258,11 @@ def price_override():
         return _error(exc)
 
 
-@bp.route('/snapshots/diff')
+@bp.route('/snapshots/diff', methods=['POST'])
 def snapshot_diff():
-    earlier = request.args.get('earlier')
-    later = request.args.get('later')
+    payload = _payload()
+    earlier = payload.get('earlier')
+    later = payload.get('later')
     try:
         return jsonify({'ok': True, 'diff': diff_snapshots(earlier, later)})
     except ValueError as exc:
@@ -255,6 +294,18 @@ def snapshot_delete():
         })
     except ValueError as exc:
         return _error(exc)
+
+
+def _maybe_rematch():
+    """Reprice this browser's listings when shared market prices are newer."""
+    listings = store.load_listings()
+    matched = store.load_matched()
+    prices = store.load_prices()
+    if not listings.get('items'):
+        return matched
+    if prices.get('refreshed_at') and prices.get('refreshed_at') != matched.get('prices_refreshed_at'):
+        return match_current(kind='prices')
+    return matched
 
 
 def _action_payload(matched, listings=None):

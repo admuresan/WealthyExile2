@@ -32,6 +32,7 @@ def create_app():
     app.config['INSTANCE_PATH'] = cache_path
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'wealthyexile2-dev')
     app.config['SESSION_COOKIE_NAME'] = 'wealthyexile2_session'
+    app.config['MAX_CONTENT_LENGTH'] = 64 * 1024 * 1024
 
     from app.routes.pages import bp as pages_bp
     from app.routes.api import bp as api_bp
