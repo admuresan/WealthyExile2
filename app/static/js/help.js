@@ -33,7 +33,7 @@
     if (readmeLoaded) return;
     readmeBody.innerHTML = '<p class="muted">Loading readme…</p>';
     try {
-      const response = await fetch('/readme');
+      const response = await fetch((window.WE2_ROOT || '') + '/readme');
       if (!response.ok) throw new Error('Readme request failed');
       readmeBody.innerHTML = await response.text();
       readmeLoaded = true;

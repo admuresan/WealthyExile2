@@ -188,7 +188,7 @@ CONTENT = {
             'id': 'status',
             'target': '#status',
             'title': 'Status',
-            'what': 'The status line shows whether the app is idle, working, or reporting an error. During a scan it shows how many listings exist, how many have been found, the percent complete, and the ETA. The line under it shows the current scan state.',
+            'what': 'The status line shows whether the app is idle, working, or reporting an error. Next to Ready it shows how long ago the last listing update ran. During a scan it shows how many listings exist, how many have been found, the percent complete, and the ETA. The line under it shows the current scan state.',
             'how': 'Watch the counts while a scan runs. The line under the status says if the scanner is running a search, fetching listings, or waiting for a rate limit, and the wait countdown updates until the next request. Use Stop scan to cancel. If a search errors, the status says it errored after that many discoveries; press Detail to see the error. Wait for Ready before starting another scan.',
             'when': 'Watch this during scans and price refreshes. Tutorial steps stay in place while the page updates.',
         },
@@ -261,7 +261,7 @@ CONTENT = {
             'view': 'snapshots',
             'title': 'Snapshots',
             'what': 'Each scan stores a snapshot and keeps updating it as listings are fetched. This view compares the selected snapshot with the previous one.',
-            'how': 'Click Snapshots, or switch the stash side list from Tabs to Snapshots, to open this view and select the newest snapshot. Click another snapshot in the list to compare that one with the snapshot before it. The summary shows how long passed between those snapshots, the wealth change, and the divine per hour that change represents. The table lists only items that were lost or gained, with the quantity lost or gained. Items whose quantity did not change stay hidden. Click a column header to sort the table. Total starts sorted from highest to lowest. The first snapshot has no previous snapshot to compare. Prices in that table show exalted, chaos, and divine. Use Delete on a snapshot to remove it and the scan data captured in it. Current listings, wealth, and the chart then match the previous remaining snapshot, or the empty pre-scan state if none remain.',
+            'how': 'Click Snapshots, or switch the stash side list from Tabs to Snapshots, to open this view and select the newest snapshot. Each snapshot shows how long ago it was taken, in minutes, hours and minutes, or days and hours. Hover a snapshot to see the exact time. Click another snapshot in the list to compare that one with the snapshot before it. The summary shows how long passed between those snapshots, the wealth change, and the divine per hour that change represents. The table lists only items that were lost or gained, with the quantity lost or gained. Items whose quantity did not change stay hidden. Click a column header to sort the table. Total starts sorted from highest to lowest. The first snapshot has no previous snapshot to compare. Prices in that table show exalted, chaos, and divine. Use Delete on a snapshot to remove it and the scan data captured in it. Current listings, wealth, and the chart then match the previous remaining snapshot, or the empty pre-scan state if none remain.',
             'when': 'Open this after a new scan when you want to see what changed since the last match, or to remove a snapshot you no longer want in the history.',
         },
         {
@@ -302,4 +302,6 @@ CONTENT = {
     ],
     'status_idle': 'Ready',
     'status_working': 'Working…',
+    'last_update': 'Last update',
+    'just_now': 'just now',
 }

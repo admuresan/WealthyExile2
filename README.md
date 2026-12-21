@@ -51,6 +51,16 @@ After the server starts, open [http://127.0.0.1:6012](http://127.0.0.1:6012). On
 
 Downloaded listings, prices, settings, manuals, overrides, and snapshots stay in the local `cache/` folder. That folder is git-ignored.
 
+## Host on the BlackGrid server
+
+From this project folder:
+
+```bash
+bash deploy.sh
+```
+
+The script copies the app to `/BlackGrid/wealthyexile2` on the home server, keeps any existing server cache, installs a systemd service, and starts the tracker on port **6012**. After it is registered in AppManager, open [http://192.168.2.86/wealthyexile2/](http://192.168.2.86/wealthyexile2/).
+
 ## Make your tabs visible
 
 The scanner can only see items that the official trade site already shows as public listings for your account.

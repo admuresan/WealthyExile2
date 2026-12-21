@@ -115,6 +115,48 @@
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
   }
 
+  function unitLabel(count, singular, plural) {
+    return `${count} ${count === 1 ? singular : plural}`;
+  }
+
+  function fmtAgo(value) {
+    if (!value) return content.never || 'Never';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    const totalMinutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    if (days >= 1) {
+      return hours
+        ? `${unitLabel(days, 'day', 'days')} ${unitLabel(hours, 'hour', 'hours')} ago`
+        : `${unitLabel(days, 'day', 'days')} ago`;
+    }
+    if (hours >= 1) {
+      return minutes
+        ? `${unitLabel(hours, 'hour', 'hours')} ${unitLabel(minutes, 'minute', 'minutes')} ago`
+        : `${unitLabel(hours, 'hour', 'hours')} ago`;
+    }
+    if (minutes >= 1) return `${unitLabel(minutes, 'minute', 'minutes')} ago`;
+    return content.just_now || 'just now';
+  }
+
+  function lastUpdateAt() {
+    return (state.matched && state.matched.listings_scanned_at)
+      || ((state.snapshots || [])[0] || {}).created_at
+      || '';
+  }
+
+  function renderLastUpdate() {
+    const el = $('last-update');
+    if (!el) return;
+    const when = lastUpdateAt();
+    el.textContent = when
+      ? `${content.last_update || 'Last update'} ${fmtAgo(when)}`
+      : '';
+    el.title = when ? fmtTime(when) : '';
+  }
+
   function currencyRates() {
     return state.rates || (state.matched && state.matched.rates) || {};
   }
@@ -224,7 +266,7 @@
   }
 
   async function api(path, options) {
-    const response = await fetch(path, options);
+    const response = await fetch((window.WE2_ROOT || '') + path, options);
     const data = await response.json();
     if (!response.ok || data.ok === false) throw new Error(data.error || 'Request failed');
     return data;
@@ -410,6 +452,7 @@
     $('wealth-delta').textContent = fmtDelta(delta);
     $('wealth-delta').className = deltaClass(delta);
     $('listings-time').textContent = fmtTime(state.matched.listings_scanned_at);
+    renderLastUpdate();
     $('prices-time').textContent = fmtTime(state.matched.prices_refreshed_at || state.pricesRefreshedAt);
     $('account-chip').textContent = $('account').value;
     const list = $('breakdown-list');
@@ -643,7 +686,7 @@
         const li = document.createElement('li');
         li.className = snap.id === state.selectedSnap ? 'active' : '';
         const value = snap.delta == null ? fmtTotal(snap.divine) : fmtDelta(snap.delta);
-        li.innerHTML = `<span>${fmtTime(snap.created_at)}</span><b class="${deltaClass(snap.delta)}">${value}</b>`;
+        li.innerHTML = `<span title="${escapeHtml(fmtTime(snap.created_at))}">${escapeHtml(fmtAgo(snap.created_at))}</span><b class="${deltaClass(snap.delta)}">${value}</b>`;
         if (canDelete) {
           const del = document.createElement('button');
           del.type = 'button';
@@ -1068,6 +1111,10 @@
     });
   }
   window.showAppView = showView;
+  setInterval(() => {
+    renderLastUpdate();
+    renderSnapshotLists();
+  }, 30000);
   api('/api/state').then(applyState).catch((err) => setStatus(err.message, false));
   api('/api/scan-status').then((job) => {
     if (job.running) {

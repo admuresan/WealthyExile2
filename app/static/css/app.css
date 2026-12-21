@@ -77,7 +77,9 @@ button, input, select { font: inherit; }
   max-width: min(720px, 100%);
 }
 .status-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.status-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 .status { color: var(--muted); }
+.last-update { color: var(--muted); font-size: 12px; }
 .scan-activity { color: #cbb07a; font-size: 12px; }
 .scan-error-text {
   flex: 1 0 100%;

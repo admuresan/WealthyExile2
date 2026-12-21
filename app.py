@@ -24,12 +24,12 @@ def get_port():
 
 if __name__ == '__main__':
     app = create_app()
-    port = get_port()
+    port = int(os.environ.get('PORT') or get_port())
     dev_mode = os.environ.get('FLASK_ENV') != 'production' and os.environ.get('PRODUCTION') != 'true'
     if dev_mode:
         print(f'WealthyExile2 running on http://127.0.0.1:{port}')
-        app.run(host='127.0.0.1', port=port, debug=True)
+        app.run(host='127.0.0.1', port=port, debug=True, threaded=True)
     else:
         host = os.environ.get('HOST', '0.0.0.0')
         print(f'WealthyExile2 production on http://{host}:{port}')
-        app.run(host=host, port=port, debug=False)
+        app.run(host=host, port=port, debug=False, threaded=True)

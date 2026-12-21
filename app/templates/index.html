@@ -44,7 +44,10 @@
     </div>
     <div class="status-wrap">
       <div class="status-block">
-        <div id="status" class="status">{{ content.status_idle }}</div>
+        <div class="status-line">
+          <div id="status" class="status">{{ content.status_idle }}</div>
+          <div id="last-update" class="last-update"></div>
+        </div>
         <div id="scan-activity" class="scan-activity hidden"></div>
       </div>
       <button type="button" id="scan-stop" class="btn hidden">{{ content.stop_scan }}</button>
@@ -315,6 +318,7 @@
   </div>
   <script>
     window.WE2_CONTENT = {{ content | tojson }};
+    window.WE2_ROOT = {{ request.script_root|tojson }};
   </script>
   <script src="{{ url_for('static', filename='js/chart.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
