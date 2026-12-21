@@ -217,6 +217,8 @@ tbody tr:hover { background: var(--panel-2); }
 footer { padding: 8px 18px 24px; color: var(--muted); font-size: 12px; }
 .chart-frame {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1 1 240px;
   width: auto;
   height: auto;
@@ -317,40 +319,43 @@ footer { padding: 8px 18px 24px; color: var(--muted); font-size: 12px; }
     linear-gradient(135deg, transparent 0 46%, #8a8a8a 46% 54%, transparent 54% 70%, #8a8a8a 70% 78%, transparent 78%);
   cursor: nwse-resize;
 }
-#wealth-chart { display: block; width: 100%; height: 100%; background: #1c1c1c; }
-.wealth-matrix { overflow: auto; }
-.wealth-matrix-table {
-  --matrix-font: 13px;
-  width: 100%;
-  height: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+#wealth-chart { display: block; flex: 1 1 0; width: 100%; height: 0; min-height: 72px; background: #1c1c1c; }
+.chart-range {
+  flex: 0 0 36px;
+  padding: 4px 20px 8px 10px;
+  background: #181818;
+  border-top: 1px solid #2c2c2c;
 }
-.wealth-matrix-table th, .wealth-matrix-table td {
-  border: 1px solid #2c2c2c;
-  padding: 4px 6px;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--matrix-font);
-}
-.wealth-matrix-table thead th { color: var(--muted); font-weight: 600; background: #1c1c1c; }
-.wealth-matrix-table tbody th { color: var(--muted); font-weight: 600; text-align: left; width: 78px; background: #1c1c1c; }
-.wealth-matrix-table tbody th.computed { color: #cbb07a; }
-.wealth-matrix-table tbody th.listed { color: #8fb7d6; }
-.wealth-matrix-table td { color: #f2f2f2; font-weight: 600; cursor: default; }
-.wealth-matrix-table .cross-row,
-.wealth-matrix-table .cross-col {
-  box-shadow: inset 0 0 0 999px rgba(126, 196, 126, 0.28);
-}
-.wealth-matrix-table td.hover-cell {
+.chart-range-track {
   position: relative;
-  z-index: 1;
-  outline: 2px solid #9be09b;
-  outline-offset: -2px;
+  height: 24px;
+  background: #141414;
+  border-radius: 3px;
+  cursor: pointer;
 }
-.matrix-empty { color: #9b9b9b; font-size: 12px; padding: 12px; }
+#chart-range-preview { display: block; width: 100%; height: 100%; }
+.chart-range-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(203, 176, 122, 0.18);
+  border-left: 1px solid #cbb07a;
+  border-right: 1px solid #cbb07a;
+  pointer-events: none;
+}
+.chart-range-handle {
+  position: absolute;
+  top: -2px;
+  width: 10px;
+  height: 28px;
+  margin-left: -5px;
+  padding: 0;
+  border: 1px solid #cbb07a;
+  border-radius: 2px;
+  background: #2a2418;
+  cursor: ew-resize;
+}
+.chart-range-handle:focus { outline: 1px solid #f0d9a0; }
 .settings-panel { max-width: 720px; }
 .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .tutorial-root { position: fixed; inset: 0; z-index: 40; pointer-events: none; }

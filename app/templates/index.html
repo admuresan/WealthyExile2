@@ -85,7 +85,15 @@
               </div>
             </div>
             <div id="chart-frame" class="chart-frame">
-              <div id="wealth-chart" class="wealth-matrix"></div>
+              <canvas id="wealth-chart"></canvas>
+              <div id="chart-range" class="chart-range" aria-label="{{ content.chart_range_help }}">
+                <div class="chart-range-track" id="chart-range-track">
+                  <canvas id="chart-range-preview"></canvas>
+                  <div id="chart-range-window" class="chart-range-window"></div>
+                  <button type="button" id="chart-range-start" class="chart-range-handle" aria-label="{{ content.chart_range_start }}"></button>
+                  <button type="button" id="chart-range-end" class="chart-range-handle" aria-label="{{ content.chart_range_end }}"></button>
+                </div>
+              </div>
               <div id="chart-tooltip" class="chart-tooltip hidden"></div>
               <button type="button" id="chart-resize" class="chart-resize" aria-label="{{ content.chart_resize_help }}" title="{{ content.chart_resize_help }}"></button>
             </div>
