@@ -66,47 +66,58 @@
     <section id="view-stash" class="view active">
       <div class="hero">
         <article class="panel wealth-panel">
-          <div class="panel-head">
-            <h2>{{ content.wealth }}</h2>
-            <div class="wealth-total">
-              <label class="currency-pick">
-                <span class="sr-only">{{ content.display_currency_label }}</span>
-                <select id="display-currency" aria-label="{{ content.display_currency_label }}">
-                  <option value="appropriate">{{ content.currency_appropriate }}</option>
-                  <option value="divine">{{ content.currency_divine }}</option>
-                  <option value="chaos">{{ content.currency_chaos }}</option>
-                  <option value="exalted">{{ content.currency_exalted }}</option>
-                </select>
-              </label>
-              <span id="wealth-delta" class="delta-up"></span>
-              <b id="total-wealth">—</b>
-              <span id="sold-wealth" class="sold-wealth"></span>
+          <div class="wealth-main">
+            <div class="panel-head">
+              <h2>{{ content.wealth }}</h2>
+              <div class="wealth-total">
+                <label class="currency-pick">
+                  <span class="sr-only">{{ content.display_currency_label }}</span>
+                  <select id="display-currency" aria-label="{{ content.display_currency_label }}">
+                    <option value="appropriate">{{ content.currency_appropriate }}</option>
+                    <option value="divine">{{ content.currency_divine }}</option>
+                    <option value="chaos">{{ content.currency_chaos }}</option>
+                    <option value="exalted">{{ content.currency_exalted }}</option>
+                  </select>
+                </label>
+                <span id="wealth-delta" class="delta-up"></span>
+                <b id="total-wealth">—</b>
+                <span id="sold-wealth" class="sold-wealth"></span>
+              </div>
             </div>
-          </div>
-          <div class="chart-row">
             <div id="chart-frame" class="chart-frame">
-              <canvas id="wealth-chart"></canvas>
+              <div id="wealth-chart" class="wealth-matrix"></div>
               <div id="chart-tooltip" class="chart-tooltip hidden"></div>
               <button type="button" id="chart-resize" class="chart-resize" aria-label="{{ content.chart_resize_help }}" title="{{ content.chart_resize_help }}"></button>
             </div>
-            <aside class="rate-ref">
+          </div>
+          <div class="wealth-side">
+            <aside class="rate-ref" id="rate-frame">
               <div id="rate-ref" aria-label="{{ content.rate_ref }}"></div>
-              <div class="converter" id="currency-converter">
-                <input id="convert-amount" type="number" min="0" step="0.001" placeholder="0" aria-label="{{ content.convert_amount }}">
-                <select id="convert-from" aria-label="{{ content.convert_from }}">
-                  <option value="exalted">{{ content.currency_exalted_short }}</option>
-                  <option value="chaos" selected>{{ content.currency_chaos_short }}</option>
-                  <option value="divine">{{ content.currency_divine_short }}</option>
-                </select>
-                <span class="convert-to-label">{{ content.convert_to }}</span>
-                <select id="convert-to" aria-label="{{ content.convert_to_currency }}">
-                  <option value="exalted">{{ content.currency_exalted_short }}</option>
-                  <option value="chaos">{{ content.currency_chaos_short }}</option>
-                  <option value="divine" selected>{{ content.currency_divine_short }}</option>
-                </select>
-                <b id="convert-result">—</b>
-              </div>
+              <button type="button" id="rate-resize" class="chart-resize" aria-label="{{ content.rate_resize_help }}" title="{{ content.rate_resize_help }}"></button>
             </aside>
+            <div class="converter" id="currency-converter">
+              <input id="convert-amount" type="number" min="0" step="0.1" placeholder="0" aria-label="{{ content.convert_amount }}">
+              <select id="convert-from" aria-label="{{ content.convert_from }}">
+                <option value="exalted">{{ content.currency_exalted_short }}</option>
+                <option value="exalted-ii">{{ content.currency_exalted_ii }}</option>
+                <option value="exalted-iii">{{ content.currency_exalted_iii }}</option>
+                <option value="chaos" selected>{{ content.currency_chaos_short }}</option>
+                <option value="chaos-ii">{{ content.currency_chaos_ii }}</option>
+                <option value="chaos-iii">{{ content.currency_chaos_iii }}</option>
+                <option value="divine">{{ content.currency_divine_short }}</option>
+              </select>
+              <span class="convert-to-label">{{ content.convert_to }}</span>
+              <select id="convert-to" aria-label="{{ content.convert_to_currency }}">
+                <option value="exalted">{{ content.currency_exalted_short }}</option>
+                <option value="exalted-ii">{{ content.currency_exalted_ii }}</option>
+                <option value="exalted-iii">{{ content.currency_exalted_iii }}</option>
+                <option value="chaos">{{ content.currency_chaos_short }}</option>
+                <option value="chaos-ii">{{ content.currency_chaos_ii }}</option>
+                <option value="chaos-iii">{{ content.currency_chaos_iii }}</option>
+                <option value="divine" selected>{{ content.currency_divine_short }}</option>
+              </select>
+              <b id="convert-result">—</b>
+            </div>
           </div>
         </article>
         <article class="panel breakdown-panel">
@@ -132,7 +143,7 @@
               <input id="stash-filter" type="search" placeholder="{{ content.search_placeholder }}">
               <label class="price-filter">
                 <span>{{ content.min_unit_price }}</span>
-                <input id="min-unit-price" type="number" min="0" step="0.001" placeholder="0">
+                <input id="min-unit-price" type="number" min="0" step="0.1" placeholder="0">
                 <select id="min-unit-currency" aria-label="{{ content.min_unit_currency }}">
                   <option value="chaos">{{ content.currency_chaos }}</option>
                   <option value="exalted">{{ content.currency_exalted }}</option>
@@ -141,7 +152,7 @@
               </label>
               <label class="price-filter">
                 <span>{{ content.min_total_price }}</span>
-                <input id="min-total-price" type="number" min="0" step="0.001" placeholder="0">
+                <input id="min-total-price" type="number" min="0" step="0.1" placeholder="0">
                 <select id="min-total-currency" aria-label="{{ content.min_total_currency }}">
                   <option value="chaos">{{ content.currency_chaos }}</option>
                   <option value="exalted">{{ content.currency_exalted }}</option>

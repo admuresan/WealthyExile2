@@ -21,6 +21,8 @@
     displayCurrency: 'appropriate',
     chartWidth: null,
     chartHeight: null,
+    rateWidth: null,
+    rateHeight: null,
     rates: {},
     pricesRefreshedAt: null,
     cache: null,
@@ -159,8 +161,34 @@
     el.title = when ? fmtTime(when) : '';
   }
 
+  const CURRENCY_RATE_KEYS = {
+    exalted: 'exalted',
+    'exalted-ii': 'greater-exalted-orb',
+    'exalted-iii': 'perfect-exalted-orb',
+    chaos: 'chaos',
+    'chaos-ii': 'greater-chaos-orb',
+    'chaos-iii': 'perfect-chaos-orb',
+    divine: 'divine',
+  };
+  const RATE_CURRENCIES = [
+    ['exalted', 'currency_exalted_short', 'EX'],
+    ['exalted-ii', 'currency_exalted_ii', 'EX-II'],
+    ['exalted-iii', 'currency_exalted_iii', 'EX-III'],
+    ['chaos', 'currency_chaos_short', 'C'],
+    ['chaos-ii', 'currency_chaos_ii', 'C-II'],
+    ['chaos-iii', 'currency_chaos_iii', 'C-III'],
+    ['divine', 'currency_divine_short', 'D'],
+  ];
+
   function currencyRates() {
     return state.rates || (state.matched && state.matched.rates) || {};
+  }
+
+  function currencyRate(currency) {
+    if (currency === 'divine') return 1;
+    const key = CURRENCY_RATE_KEYS[currency] || currency;
+    const rate = Number(currencyRates()[key]);
+    return rate > 0 ? rate : null;
   }
 
   function itemCurrency(row) {
@@ -180,17 +208,20 @@
     if (Number.isNaN(divine)) return null;
     if (row && itemCurrency(row) === currency) return null;
     if (currency === 'divine') return divine;
-    const rate = Number(currencyRates()[currency]);
+    const rate = currencyRate(currency);
     if (!rate) return null;
     return divine * rate;
   }
 
+  function fmtNumber(value) {
+    const num = Number(value);
+    const rounded = Math.round((num + Number.EPSILON) * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  }
+
   function fmtAmount(value, suffix) {
     if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
-    const num = Number(value);
-    const abs = Math.abs(num);
-    const digits = abs >= 100 ? 1 : abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
-    return num.toFixed(digits) + suffix;
+    return fmtNumber(value) + suffix;
   }
 
   function appropriateCurrency(divineValue) {
@@ -203,18 +234,24 @@
   }
 
   function currencySuffix(currency) {
-    if (currency === 'chaos') return content.chaos_short || 'c';
-    if (currency === 'exalted') return content.exalted_short || 'ex';
-    return content.divine_short || 'd';
+    if (currency === 'chaos') return content.chaos_short || 'C';
+    if (currency === 'chaos-ii') return content.currency_chaos_ii || 'C-II';
+    if (currency === 'chaos-iii') return content.currency_chaos_iii || 'C-III';
+    if (currency === 'exalted') return content.exalted_short || 'EX';
+    if (currency === 'exalted-ii') return content.currency_exalted_ii || 'EX-II';
+    if (currency === 'exalted-iii') return content.currency_exalted_iii || 'EX-III';
+    return content.divine_short || 'D';
   }
 
   function fmtListedPrice(row) {
     if (!row) return '—';
-    if (row.listed_price) return escapeHtml(row.listed_price);
-    if (row.listed_amount != null && row.listed_amount !== '' && row.listed_currency) {
-      return escapeHtml(`${row.listed_amount} ${row.listed_currency}`);
+    let text = '';
+    if (row.listed_price) text = String(row.listed_price);
+    else if (row.listed_amount != null && row.listed_amount !== '' && row.listed_currency) {
+      text = `${row.listed_amount} ${row.listed_currency}`;
     }
-    return '—';
+    if (!text) return '—';
+    return escapeHtml(text.replace(/-?\d+(?:\.\d+)?/g, (match) => fmtNumber(match)));
   }
 
   function fmtTotal(divineValue, signed) {
@@ -233,9 +270,9 @@
 
   function fmtTriple(divineValue, row) {
     const parts = [
-      ['exalted', content.exalted_short || 'ex'],
-      ['chaos', content.chaos_short || 'c'],
-      ['divine', content.divine_short || 'd'],
+      ['exalted', content.exalted_short || 'EX'],
+      ['chaos', content.chaos_short || 'C'],
+      ['divine', content.divine_short || 'D'],
     ];
     return `<span class="price-stack">${parts.map(([currency, suffix]) => {
       const amount = toCurrency(divineValue, currency, row);
@@ -280,7 +317,7 @@
     if (value === null || value === undefined || value === '') return '—';
     const num = Number(value);
     if (Number.isNaN(num)) return '—';
-    const suffix = (content.divine_short || 'd') + '/hr';
+    const suffix = (content.divine_short || 'D') + '/hr';
     const text = fmtAmount(Math.abs(num), suffix);
     if (num < 0) return '-' + text;
     if (num > 0) return '+' + text;
@@ -416,6 +453,7 @@
       state.displayCurrency = payload.settings.display_currency || 'appropriate';
       if ($('display-currency')) $('display-currency').value = state.displayCurrency;
       applyChartSize(payload.settings);
+      applyRateSize(payload.settings);
     }
     if (payload.matched) {
       state.matched = payload.matched;
@@ -444,6 +482,17 @@
     frame.style.width = state.chartWidth ? state.chartWidth + 'px' : '';
     frame.style.height = state.chartHeight ? state.chartHeight + 'px' : '';
     if (hero) hero.classList.toggle('chart-sized', !!state.chartWidth);
+    syncDefaultChartHeight();
+  }
+
+  function syncDefaultChartHeight() {
+    const frame = $('chart-frame');
+    const main = document.querySelector('.wealth-main');
+    const head = document.querySelector('.wealth-main .panel-head');
+    const side = document.querySelector('.wealth-side');
+    if (!frame || !main || !head || !side || state.chartHeight) return;
+    const height = Math.round(side.getBoundingClientRect().height - head.getBoundingClientRect().height - 8);
+    if (height > 0) frame.style.height = height + 'px';
   }
 
   function currentChartSize() {
@@ -479,6 +528,7 @@
   function renderAll() {
     renderWealth();
     renderRateRef();
+    syncDefaultChartHeight();
     updateConvertResult();
     renderTabs();
     renderStash();
@@ -498,41 +548,139 @@
   function renderRateRef() {
     const el = $('rate-ref');
     if (!el) return;
-    const rates = currencyRates();
-    const exalted = Number(rates.exalted);
-    const chaos = Number(rates.chaos);
-    const hasExalted = exalted > 0;
-    const hasChaos = chaos > 0;
-    const exaltedPerChaos = hasExalted && hasChaos ? exalted / chaos : null;
-    const ex = content.exalted_short || 'ex';
-    const c = content.chaos_short || 'c';
-    const d = content.divine_short || 'd';
-    const exaltedLabel = content.currency_exalted || 'Exalted';
-    const chaosLabel = content.currency_chaos || 'Chaos';
-    const divineLabel = content.currency_divine || 'Divine';
+    const header = RATE_CURRENCIES.map(([, key, fallback]) => `<th>${escapeHtml(content[key] || fallback)}</th>`).join('');
+    const body = RATE_CURRENCIES.map(([rowId, rowKey, rowFallback], rowIndex) => {
+      const rowRate = currencyRate(rowId);
+      const cells = RATE_CURRENCIES.map(([colId], colIndex) => {
+        const attrs = ` data-row="${rowIndex}" data-col="${colIndex}"`;
+        if (colIndex <= rowIndex) return `<td${attrs}></td>`;
+        const colRate = currencyRate(colId);
+        if (!rowRate || !colRate) return `<td${attrs}>—</td>`;
+        return `<td${attrs}>${fmtRate(rowRate / colRate, '')}</td>`;
+      }).join('');
+      return `<tr><th>${escapeHtml(content[rowKey] || rowFallback)}</th>${cells}</tr>`;
+    }).join('');
     el.innerHTML = `
       <span>${escapeHtml(content.rate_ref || 'Rates')}</span>
       <table>
         <thead>
           <tr>
             <th></th>
-            <th>${escapeHtml(chaosLabel)}</th>
-            <th>${escapeHtml(divineLabel)}</th>
+            ${header}
           </tr>
         </thead>
-        <tbody>
-          <tr>
-            <th>${escapeHtml(exaltedLabel)}</th>
-            <td>${exaltedPerChaos == null ? '—' : fmtRate(exaltedPerChaos, ex)}</td>
-            <td>${hasExalted ? fmtRate(exalted, ex) : '—'}</td>
-          </tr>
-          <tr>
-            <th>${escapeHtml(chaosLabel)}</th>
-            <td></td>
-            <td>${hasChaos ? fmtRate(chaos, c) : '—'}</td>
-          </tr>
-        </tbody>
+        <tbody>${body}</tbody>
       </table>`;
+    bindRateHover(el);
+    applyRateSize();
+    fitRateText();
+    syncDefaultChartHeight();
+  }
+
+  function applyRateSize(settings) {
+    const frame = $('rate-frame');
+    if (!frame) return;
+    if (settings) {
+      const width = Number(settings.rate_width);
+      const height = Number(settings.rate_height);
+      state.rateWidth = width > 0 ? width : null;
+      state.rateHeight = height > 0 ? height : null;
+    }
+    frame.style.width = state.rateWidth ? state.rateWidth + 'px' : '';
+    frame.style.height = state.rateHeight ? state.rateHeight + 'px' : '';
+    frame.classList.toggle('rate-sized', !!(state.rateWidth && state.rateHeight));
+    fitRateText();
+  }
+
+  function fitRateText() {
+    const frame = $('rate-frame');
+    const table = frame && frame.querySelector('table');
+    if (!frame || !table) return;
+    const base = 12;
+    const sized = !!(state.rateWidth && state.rateHeight);
+    frame.classList.remove('rate-sized');
+    frame.style.setProperty('--rate-font', base + 'px');
+    frame.style.setProperty('--rate-pad-y', '4px');
+    frame.style.setProperty('--rate-pad-x', '5px');
+    if (!sized) return;
+    const naturalW = Math.max(table.scrollWidth, 1);
+    const naturalH = Math.max(table.scrollHeight, 1);
+    frame.classList.add('rate-sized');
+    const label = frame.querySelector('span');
+    const availW = Math.max(frame.clientWidth - 20, 80);
+    const availH = Math.max(frame.clientHeight - (label ? label.offsetHeight : 0) - 24, 60);
+    const scale = Math.min(availW / naturalW, availH / naturalH);
+    let font = Math.max(9, Math.min(16, base * scale));
+    const applyFont = (size) => {
+      frame.style.setProperty('--rate-font', size.toFixed(1) + 'px');
+      frame.style.setProperty('--rate-pad-y', Math.max(2, size * 0.32).toFixed(1) + 'px');
+      frame.style.setProperty('--rate-pad-x', Math.max(3, size * 0.4).toFixed(1) + 'px');
+    };
+    applyFont(font);
+    while (font > 9 && (table.scrollWidth > availW + 1 || table.scrollHeight > availH + 1)) {
+      font = Math.max(9, font - 0.5);
+      applyFont(font);
+    }
+  }
+
+  function currentRateSize() {
+    const frame = $('rate-frame');
+    if (!frame) return null;
+    const rect = frame.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+  }
+
+  async function saveRateSize() {
+    const size = currentRateSize();
+    if (!size) return;
+    state.rateWidth = size.width;
+    state.rateHeight = size.height;
+    try {
+      const data = await api('/api/rate-size', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(size),
+      });
+      if (data.settings) applyRateSize(data.settings);
+      syncDefaultChartHeight();
+    } catch (err) {
+      setStatus(err.message, false);
+    }
+  }
+
+  function bindRateHover(el) {
+    if (!el || el.dataset.hoverBound === '1') return;
+    el.dataset.hoverBound = '1';
+    el.addEventListener('mouseover', (event) => {
+      const cell = event.target.closest('td');
+      if (!cell || !el.contains(cell)) return;
+      highlightRateCross(cell);
+    });
+    el.addEventListener('mouseleave', () => clearRateCross(el));
+  }
+
+  function highlightRateCross(cell) {
+    const table = cell.closest('table');
+    const root = cell.closest('#rate-ref');
+    if (!table || !root) return;
+    clearRateCross(root);
+    const colIndex = cell.cellIndex;
+    cell.parentElement.querySelectorAll('th, td').forEach((node) => node.classList.add('cross-row'));
+    table.querySelectorAll('tr').forEach((row) => {
+      const target = row.children[colIndex];
+      if (target) target.classList.add('cross-col');
+    });
+    cell.classList.add('hover-cell');
+  }
+
+  function clearRateCross(root) {
+    if (!root) return;
+    root.querySelectorAll('.cross-row, .cross-col, .hover-cell').forEach((node) => {
+      node.classList.remove('cross-row', 'cross-col', 'hover-cell');
+    });
   }
 
   function amountToDivine(amount, currency) {
@@ -540,7 +688,7 @@
     const value = Number(amount);
     if (Number.isNaN(value)) return null;
     if (currency === 'divine') return value;
-    const rate = Number(currencyRates()[currency]);
+    const rate = currencyRate(currency);
     if (!rate) return null;
     return value / rate;
   }
@@ -754,14 +902,14 @@
     body.innerHTML = '';
     rows.forEach((row) => {
       const tr = document.createElement('tr');
-      const overrideValue = row.override_amount == null ? '' : row.override_amount;
+      const overrideValue = row.override_amount == null ? '' : fmtNumber(row.override_amount);
       tr.innerHTML = `
         <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.name || '')}</span></div></td>
         <td>${escapeHtml(row.category_label || '')}</td>
         <td>${fmtTriple(row.scraped_divine, row)}</td>
         <td>
           <div class="manual-box">
-            <input type="number" min="0" step="0.001" data-key="${escapeHtml(row.key)}" value="${escapeHtml(overrideValue)}" placeholder="${content.col_scraped || 'Scraped'}">
+            <input type="number" min="0" step="0.1" data-key="${escapeHtml(row.key)}" value="${escapeHtml(overrideValue)}" placeholder="${content.col_scraped || 'Scraped'}">
             ${priceCurrencySelect(row.override_currency)}
             <button class="btn save-override" data-key="${escapeHtml(row.key)}">${content.save_price || 'Save'}</button>
           </div>
@@ -787,7 +935,7 @@
         <td>${fmtListedPrice(row)}</td>
         <td>
           <div class="manual-box">
-            <input type="number" min="0" step="0.001" data-key="${escapeHtml(row.key)}" placeholder="0">
+            <input type="number" min="0" step="0.1" data-key="${escapeHtml(row.key)}" placeholder="0">
             ${priceCurrencySelect('divine')}
             <button class="btn save-manual" data-key="${escapeHtml(row.key)}">${content.save_price || 'Save'}</button>
           </div>
@@ -1231,7 +1379,11 @@
   bindSort('prices-table', 'prices');
   bindSort('unpriced-table', 'unpriced');
   bindSort('diff-table', 'snapshots');
-  window.addEventListener('resize', () => window.drawWealthChart($('wealth-chart'), state.wealth));
+  window.addEventListener('resize', () => {
+    syncDefaultChartHeight();
+    fitRateText();
+    window.drawWealthChart($('wealth-chart'), state.wealth);
+  });
   const chartFrame = $('chart-frame');
   const chartResize = $('chart-resize');
   if (chartFrame) {
@@ -1269,6 +1421,42 @@
       chartResize.addEventListener('pointermove', onMove);
       chartResize.addEventListener('pointerup', onUp);
       chartResize.addEventListener('pointercancel', onUp);
+    });
+  }
+  const rateFrame = $('rate-frame');
+  const rateResize = $('rate-resize');
+  if (rateFrame && window.ResizeObserver) {
+    new ResizeObserver(() => fitRateText()).observe(rateFrame);
+  }
+  if (rateFrame && rateResize) {
+    rateResize.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      rateResize.setPointerCapture(event.pointerId);
+      const start = currentRateSize();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const onMove = (moveEvent) => {
+        const maxWidth = Math.min(900, Math.max(280, window.innerWidth - 48));
+        const maxHeight = Math.min(700, Math.max(200, Math.round(window.innerHeight * 0.7)));
+        const width = Math.min(maxWidth, Math.max(280, start.width + moveEvent.clientX - startX));
+        const height = Math.min(maxHeight, Math.max(200, start.height + moveEvent.clientY - startY));
+        state.rateWidth = Math.round(width);
+        state.rateHeight = Math.round(height);
+        rateFrame.style.width = state.rateWidth + 'px';
+        rateFrame.style.height = state.rateHeight + 'px';
+        rateFrame.classList.add('rate-sized');
+        fitRateText();
+        syncDefaultChartHeight();
+      };
+      const onUp = () => {
+        rateResize.removeEventListener('pointermove', onMove);
+        rateResize.removeEventListener('pointerup', onUp);
+        rateResize.removeEventListener('pointercancel', onUp);
+        saveRateSize();
+      };
+      rateResize.addEventListener('pointermove', onMove);
+      rateResize.addEventListener('pointerup', onUp);
+      rateResize.addEventListener('pointercancel', onUp);
     });
   }
   window.showAppView = showView;

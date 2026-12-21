@@ -219,6 +219,7 @@ def wealth_series():
         points.append({
             'id': snap.get('id'),
             'created_at': snap.get('created_at'),
+            'kind': _snapshot_kind(snap),
             'divine': computed,
             'theoretical_divine': float(theoretical or 0),
         })

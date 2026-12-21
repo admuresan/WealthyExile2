@@ -158,6 +158,16 @@ def chart_size():
         return _error(exc)
 
 
+@bp.route('/rate-size', methods=['POST'])
+def rate_size():
+    payload = request.get_json(silent=True) or {}
+    try:
+        settings = store.save_rate_size(payload.get('width'), payload.get('height'))
+        return jsonify({'ok': True, 'settings': settings})
+    except ValueError as exc:
+        return _error(exc)
+
+
 @bp.route('/scan-listings', methods=['POST'])
 def scan_listings():
     settings = store.load_settings()

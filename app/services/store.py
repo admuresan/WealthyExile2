@@ -23,6 +23,8 @@ DEFAULT_SETTINGS = {
     'display_currency': 'appropriate',
     'chart_width': None,
     'chart_height': None,
+    'rate_width': None,
+    'rate_height': None,
 }
 
 DISPLAY_CURRENCIES = ('appropriate', 'divine', 'chaos', 'exalted')
@@ -30,6 +32,10 @@ CHART_WIDTH_MIN = 240
 CHART_WIDTH_MAX = 2400
 CHART_HEIGHT_MIN = 72
 CHART_HEIGHT_MAX = 900
+RATE_WIDTH_MIN = 280
+RATE_WIDTH_MAX = 900
+RATE_HEIGHT_MIN = 200
+RATE_HEIGHT_MAX = 700
 
 CACHE_FILES = (
     'settings.json',
@@ -180,6 +186,8 @@ def load_settings():
         merged['display_currency'] = currency
         merged['chart_width'] = _chart_dim(data.get('chart_width'), CHART_WIDTH_MIN, CHART_WIDTH_MAX)
         merged['chart_height'] = _chart_dim(data.get('chart_height'), CHART_HEIGHT_MIN, CHART_HEIGHT_MAX)
+        merged['rate_width'] = _chart_dim(data.get('rate_width'), RATE_WIDTH_MIN, RATE_WIDTH_MAX)
+        merged['rate_height'] = _chart_dim(data.get('rate_height'), RATE_HEIGHT_MIN, RATE_HEIGHT_MAX)
     return merged
 
 
@@ -191,6 +199,8 @@ def save_settings(account, league):
         'display_currency': current.get('display_currency') or DEFAULT_SETTINGS['display_currency'],
         'chart_width': current.get('chart_width'),
         'chart_height': current.get('chart_height'),
+        'rate_width': current.get('rate_width'),
+        'rate_height': current.get('rate_height'),
     }
     write_json('settings.json', data)
     return data
@@ -216,6 +226,19 @@ def save_chart_size(width, height):
         raise ValueError('Chart size must be a width of 240-2400 and a height of 72-900')
     current['chart_width'] = chart_width
     current['chart_height'] = chart_height
+    write_json('settings.json', current)
+    return current
+
+
+def save_rate_size(width, height):
+    """Remember the rates matrix size."""
+    current = load_settings()
+    rate_width = _chart_dim(width, RATE_WIDTH_MIN, RATE_WIDTH_MAX)
+    rate_height = _chart_dim(height, RATE_HEIGHT_MIN, RATE_HEIGHT_MAX)
+    if rate_width is None or rate_height is None:
+        raise ValueError('Rates size must be a width of 280-900 and a height of 200-700')
+    current['rate_width'] = rate_width
+    current['rate_height'] = rate_height
     write_json('settings.json', current)
     return current
 
