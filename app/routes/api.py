@@ -8,6 +8,7 @@ from app.services.http_client import HttpError
 from app.services.listings import list_leagues as trade_leagues
 from app.services.matcher import catalog_rows, match_current, set_manual_price, set_price_override
 from app.services.scan_job import job_status, request_stop, reset_job, start_scan
+from app.services.price_scheduler import scheduler_status
 from app.services.prices import list_leagues as ninja_leagues
 from app.services.prices import refresh_prices
 from app.services.snapshots import clear_scan_cache, delete_snapshot, diff_snapshots, list_snapshots, wealth_series
@@ -44,6 +45,7 @@ def state():
             'refreshed_at': prices.get('refreshed_at'),
             'entry_count': prices.get('entry_count') or len(prices.get('entries') or []),
             'rates': prices.get('rates') or {},
+            'auto_refresh': scheduler_status(),
         },
         'price_catalog': catalog_rows(),
         'matched': matched,
@@ -70,6 +72,7 @@ def clear_cache():
                 'refreshed_at': prices.get('refreshed_at'),
                 'entry_count': prices.get('entry_count') or len(prices.get('entries') or []),
                 'rates': prices.get('rates') or {},
+                'auto_refresh': scheduler_status(),
             },
             'matched': result.get('matched'),
             'listings': {
@@ -166,6 +169,7 @@ def prices_refresh():
             'entry_count': prices.get('entry_count'),
             'rates': prices.get('rates'),
             'errors': prices.get('errors') or [],
+            'auto_refresh': scheduler_status(),
         }
         return jsonify(payload)
     except (ValueError, HttpError) as exc:

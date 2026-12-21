@@ -1,7 +1,9 @@
 # Read ARCHITECTURE.md before making changes.
 """Collect Path of Exile 2 economy prices from poe.ninja."""
+import threading
 import time
 import urllib.parse
+from datetime import datetime, timezone
 
 from app.services.http_client import HttpError, request_json
 from app.services import store
@@ -10,6 +12,8 @@ NINJA_LEAGUES = 'https://poe.ninja/poe2/api/economy/leagues'
 EXCHANGE_URL = 'https://poe.ninja/poe2/api/economy/exchange/current/overview'
 STASH_URL = 'https://poe.ninja/poe2/api/economy/stash/current/item/overview'
 REQUEST_GAP = 0.25
+AUTO_REFRESH_SECONDS = 3600
+_REFRESH_LOCK = threading.Lock()
 
 EXCHANGE_TYPES = [
     'Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems',
@@ -31,12 +35,35 @@ def list_leagues():
     return []
 
 
+def prices_are_fresh(league, max_age_seconds=AUTO_REFRESH_SECONDS):
+    """Return True when cached prices already cover this league and are recent."""
+    league = (league or '').strip()
+    prices = store.load_prices()
+    if not league or prices.get('league') != league or not prices.get('entries'):
+        return False
+    age = price_age_seconds(prices.get('refreshed_at'))
+    return age is not None and age < max_age_seconds
+
+
+def price_age_seconds(refreshed_at):
+    """Return the age of a stored refresh timestamp, or None when it cannot be read."""
+    stamp = _parse_iso(refreshed_at)
+    if stamp is None:
+        return None
+    return max((datetime.now(timezone.utc) - stamp).total_seconds(), 0.0)
+
+
 def refresh_prices(league):
     """Download every supported poe.ninja overview and store a name index."""
     league = (league or '').strip()
     if not league:
         raise ValueError('League is required')
+    with _REFRESH_LOCK:
+        return _refresh_prices(league)
 
+
+def _refresh_prices(league):
+    """Fetch every overview for one league. Caller must hold the refresh lock."""
     entries = []
     rates = {'divine': 1.0}
     primary = 'divine'
@@ -172,3 +199,16 @@ def _as_float(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _parse_iso(value):
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)

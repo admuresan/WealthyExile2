@@ -37,4 +37,7 @@ def create_app():
     from app.routes.api import bp as api_bp
     app.register_blueprint(pages_bp)
     app.register_blueprint(api_bp)
+
+    from app.services.price_scheduler import start_price_scheduler
+    start_price_scheduler()
     return app

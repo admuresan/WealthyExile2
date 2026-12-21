@@ -81,14 +81,14 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 1. Mark only the tabs you actually want tracked as public.
 2. Run **Scan listings** or **Scan and match** once at the start. Hover those buttons for the same warning: they are long processes and belong at the beginning.
 3. After that first full scan, use **Update** about once a day, or after a listing, reprice, or sale. Update looks at recent listings and rechecks the ids already stored, so it is the preferred follow-up.
-4. Use **Refresh prices** when the market moves. That step does not rescan listings.
+4. Prices refresh automatically about once an hour while the app is running. Use **Refresh prices** when you want a sooner update. That step does not rescan listings.
 5. Run another full scan only when you make new tabs public, or when the last scan is older than the trade site’s longest listed-time filter.
 
 ## What the app does
 
 - **Scan listings** searches the trade site for every public listing posted by the saved account, including unpriced items, and discovers tab names from those listings.
 - **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search.
-- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place.
+- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour.
 - **Scan and match** runs a full listing scan, refreshes prices if needed, matches items by name, and stores a snapshot.
 - The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table.
 - Min unit and Min total hide items below the amount you enter, converting through Chaos, Exalted, or Divine.
@@ -149,4 +149,4 @@ A daily **Update** after the first full scan is usually much shorter, because it
 - Next to the chart, Rates shows exalted to chaos, exalted to divine, and chaos to divine. Convert turns a typed amount from one of those currencies into another.
 - Delete on the Snapshots tab removes that snapshot and restores the previous remaining scan if that snapshot was the latest one.
 - Settings has Clear cache, which removes saved snapshots, listing ids, and matched scan data. Account settings, prices, manuals, and overrides stay in place.
-- poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent.
+- poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. PoE 2 economy data on poe.ninja updates about hourly, so the automatic refresh waits at least an hour between downloads and fetches categories one at a time.

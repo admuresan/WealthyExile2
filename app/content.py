@@ -173,8 +173,8 @@ CONTENT = {
             'target': '#refresh-prices',
             'title': 'Refresh prices',
             'what': 'This downloads current poe.ninja values. It does not scan your listings.',
-            'how': 'Click Refresh prices. Scraped values update, and any catalog overrides you saved stay in place, including overrides entered in Exalted, Chaos, or Divine.',
-            'when': 'Run this when the market moves, or after a listing scan if prices look stale.',
+            'how': 'The app refreshes poe.ninja prices automatically about once an hour while it is running. You can also click Refresh prices. Scraped values update, and any catalog overrides you saved stay in place, including overrides entered in Exalted, Chaos, or Divine.',
+            'when': 'Use the button when you want prices sooner than the hourly refresh, or after a listing scan if prices look stale.',
         },
         {
             'id': 'scan-match',
@@ -288,7 +288,7 @@ CONTENT = {
             'view': 'settings',
             'title': 'Settings',
             'what': 'Settings stores the account and league used for scans.',
-            'how': 'Confirm the account and league in the toolbar, then click Save settings. The last price refresh time is shown here. Clear cache deletes saved snapshots, listing ids, and matched scan data. Account settings, poe.ninja prices, manuals, and overrides stay in place.',
+            'how': 'Confirm the account and league in the toolbar, then click Save settings. The last price refresh time is shown here. Prices also refresh automatically about once an hour. Clear cache deletes saved snapshots, listing ids, and matched scan data. Account settings, poe.ninja prices, manuals, and overrides stay in place.',
             'when': 'Save after changing account or league, before scanning. Clear cache when you want to start from an empty scan history.',
         },
         {

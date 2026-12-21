@@ -827,6 +827,20 @@
     }
   }
 
+  async function refreshOpenPagePrices() {
+    const busy = document.querySelector('.toolbar .btn:disabled');
+    if (busy) return;
+    const active = document.activeElement;
+    if (active && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+    try {
+      const payload = await api('/api/state');
+      const refreshed = payload.prices && payload.prices.refreshed_at;
+      if (refreshed && refreshed !== state.pricesRefreshedAt) applyState(payload);
+    } catch (err) {
+      /* Keep the current page if a background state check fails. */
+    }
+  }
+
   function formatDuration(seconds) {
     const total = Number(seconds) || 0;
     const hours = Math.floor(total / 3600);
@@ -1114,6 +1128,7 @@
   setInterval(() => {
     renderLastUpdate();
     renderSnapshotLists();
+    refreshOpenPagePrices();
   }, 30000);
   api('/api/state').then(applyState).catch((err) => setStatus(err.message, false));
   api('/api/scan-status').then((job) => {
