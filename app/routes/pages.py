@@ -2,7 +2,7 @@
 """HTML page routes."""
 from pathlib import Path
 
-from flask import Blueprint, Response, render_template
+from flask import Blueprint, Response, render_template, send_from_directory
 
 from app.content import CONTENT
 from app.markdown import render_markdown
@@ -15,6 +15,13 @@ README_PATH = Path(__file__).resolve().parents[2] / 'README.md'
 def index():
     """Render the single-page wealth tracker."""
     return render_template('index.html', content=CONTENT)
+
+
+@bp.route('/favicon.ico')
+def favicon():
+    """Serve the browser tab icon."""
+    static_dir = Path(__file__).resolve().parents[1] / 'static'
+    return send_from_directory(static_dir, 'favicon.ico', mimetype='image/vnd.microsoft.icon')
 
 
 @bp.route('/readme')

@@ -5,11 +5,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ content.app_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" sizes="any">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">{{ content.app_name }}</div>
+    <div class="brand">
+      <img class="brand-logo" src="{{ url_for('static', filename='logo.png') }}" alt="">
+      <span>{{ content.app_name }}</span>
+    </div>
     <nav class="nav">
       <button class="nav-btn active" data-view="stash">{{ content.nav_stash }}</button>
       <button class="nav-btn" data-view="snapshots">{{ content.nav_snapshots }}</button>

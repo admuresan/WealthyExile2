@@ -14,6 +14,7 @@ Localhost wealth scanner for Path of Exile 2. It reads publicly listed trade-sit
 
 ## Layout
 - `app/` holds application code
+- `logo.png` at the project root is the AppManager / BlackGrid icon. The browser tab uses `app/static/favicon.ico` and `app/static/logo.png`.
 - Listing scrape, price collection, and name matching are separate modules
 - Frontend presents data; matching, totals, and snapshot diffs are computed on the backend
 
