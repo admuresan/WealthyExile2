@@ -110,9 +110,9 @@ The trade search API returns at most 100 listing ids per query and does not pagi
 
 Those searches are random draws, so later searches often rediscover ids that were already collected. The more listings a priced or unpriced group holds, the more repeated searches it takes to see the last missing ids. That is why a larger public stash makes a full scan slower, and why the slowdown is worse than a simple “one request per 100 items” count.
 
-The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown.
+The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown. After the first search returns, the status line shows how many listings exist, how many have been found, how many were ignored, the percent complete, and the ETA.
 
-Update avoids that full rediscovery. It uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. A fetch that comes back missing or marked gone removes that listing.
+Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
 
 ## Limitations
 
@@ -154,5 +154,5 @@ A daily **Update** after the first full scan is usually much shorter, because it
 - Delete on the Snapshots tab removes that snapshot and restores the previous remaining scan if that snapshot was the latest one.
 - Snapshot history keeps 10 listing snapshots and 10 pricing updates. Older snapshots are dropped, and current listed items stay in the stash even if they last changed earlier.
 - Settings has Clear cache, which removes this browser's saved snapshots, listing ids, and matched scan data. Account settings, ignore rules, prices, manuals, and overrides stay in place.
-- Settings also has Ignore listings. Add a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Ignored listings are left out of scans and snapshots, and Update does not recheck them. During discovery those ignored ids still count as found, then they are dropped before the cache is written.
+- Settings also has Ignore listings. Add a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, item level, and gem level. Gem Level covers engraved gems and uncut gems, using the level in names such as Uncut Skill Gem (Level 19). Ignored listings are left out of scans and snapshots. Update drops stored listings that match the current filters before it fetches listing ids, and it does not recheck those purged ids. During discovery those ignored ids still count as found, then they are dropped before the cache is written.
 - poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. PoE 2 economy data on poe.ninja updates about hourly, so the automatic refresh waits at least an hour between downloads and fetches categories one at a time.

@@ -12,7 +12,7 @@ from app.services.http_client import (
     trade_hold_remaining,
 )
 from app.services import store
-from app.services.ignore import item_ignored, load_rules, search_categories, strip_ignored_items
+from app.services.ignore import item_ignored, load_rules, search_categories, strip_ignored_items, uncut_gem_level
 
 TRADE_SEARCH = 'https://www.pathofexile.com/api/trade2/search/poe2/'
 TRADE_FETCH = 'https://www.pathofexile.com/api/trade2/fetch/'
@@ -44,6 +44,7 @@ class ScanProgress:
         self.fetched = 0
         self.fetch_total = 0
         self.recheck_remaining = 0
+        self.ignored = 0
 
     def bucket(self, name):
         if name not in self.buckets:
@@ -57,14 +58,17 @@ class ScanProgress:
         return len(ids)
 
     def exist(self):
-        if not self.buckets or (self.expected_buckets and len(self.buckets) < self.expected_buckets):
+        known = [bucket['total'] for bucket in self.buckets.values() if bucket['total'] is not None]
+        if not known:
             return None
-        totals = []
-        for bucket in self.buckets.values():
-            if bucket['total'] is None:
-                return None
-            totals.append(bucket['total'])
-        return sum(totals)
+        return sum(known)
+
+    def totals_complete(self):
+        if not self.buckets:
+            return False
+        if self.expected_buckets and len(self.buckets) < self.expected_buckets:
+            return False
+        return all(bucket['total'] is not None for bucket in self.buckets.values())
 
     def snapshot(self):
         exist = self.exist()
@@ -78,13 +82,15 @@ class ScanProgress:
         if exist is None:
             message = 'Working…'
         else:
+            counted = '' if self.totals_complete() else ' so far'
             message = (
-                f'{exist} listings exist, {found} found ({percent}%) '
+                f'{exist} listings exist{counted}, {found} found, {self.ignored} ignored ({percent}%) '
                 f'eta to completion: {format_eta(eta)}'
             )
         return {
             'exist': exist,
             'found': found,
+            'ignored': self.ignored,
             'percent': percent,
             'eta_seconds': eta,
             'message': message,
@@ -97,6 +103,8 @@ class ScanProgress:
 
     def eta_seconds(self):
         remaining_searches = 0
+        if self.expected_buckets:
+            remaining_searches += max(self.expected_buckets - len(self.buckets), 0)
         for bucket in self.buckets.values():
             total = bucket['total']
             found = len(bucket['ids'])
@@ -136,7 +144,8 @@ def scan_account(account, league, on_progress=None, on_update=None, indexed=None
 
     previous = store.load_listings()
     rules = load_rules()
-    kept_previous, _removed = strip_ignored_items(previous.get('items') or [], rules)
+    previous_items = list(previous.get('items') or [])
+    kept_previous, removed = strip_ignored_items(previous_items, rules)
     session = {
         'account': account,
         'league': league,
@@ -153,17 +162,23 @@ def scan_account(account, league, on_progress=None, on_update=None, indexed=None
         'on_update': on_update,
         'published': False,
         'removed': 0,
+        'purged': False,
     }
     if merge_existing:
+        for item_id in _purged_ids(previous_items, kept_previous):
+            session['ignored_ids'].add(item_id)
         for item in session['baseline']:
             item_id = item.get('id')
             if item_id:
                 session['items'][item_id] = item
-    elif previous.get('items'):
-        kept, removed = strip_ignored_items(previous.get('items') or [], rules)
         if removed:
-            previous['items'] = kept
-            previous['item_count'] = len(kept)
+            session['purged'] = True
+            _publish_listings(session, complete=False)
+    elif previous_items:
+        if removed:
+            previous['items'] = kept_previous
+            previous['item_count'] = len(kept_previous)
+            previous['tabs'] = _tab_summary(kept_previous)
             store.save_listings(previous)
 
     progress = ScanProgress(on_progress)
@@ -242,6 +257,8 @@ def _collect_ids(account, league, progress, session, indexed=None):
     progress.expected_buckets = len(jobs)
     for extra, name in jobs:
         progress.bucket(name)
+    progress.emit()
+    for extra, name in jobs:
         _search_bucket(account, league, extra, progress, session, name)
     for extra, name in jobs:
         _draw_bucket(account, league, extra, progress, session, name)
@@ -264,7 +281,10 @@ def _search_bucket(account, league, extra, progress, session, name):
         if item_id not in bucket['ids']:
             # Keep ignored listing ids in the bucket so discovery can finish.
             bucket['ids'][item_id] = query_id
-            new_ids.append(item_id)
+            if item_id in session['ignored_ids']:
+                _remember_ignored_id(session, item_id)
+            else:
+                new_ids.append(item_id)
         elif item_id not in session['fetched_ids'] and item_id not in session['ignored_ids']:
             new_ids.append(item_id)
     progress.emit()
@@ -326,7 +346,11 @@ def _search(account, league, extra):
 
 def _fetch_discovered(ids, query_id, progress, session):
     """Fetch newly discovered ids in site-sized batches and publish after each batch."""
-    pending = [item_id for item_id in ids if item_id not in session['fetched_ids']]
+    ignored = session.get('ignored_ids') or set()
+    pending = [
+        item_id for item_id in ids
+        if item_id not in session['fetched_ids'] and item_id not in ignored
+    ]
     for index in range(0, len(pending), FETCH_BATCH):
         chunk = pending[index:index + FETCH_BATCH]
         joined = ','.join(chunk)
@@ -347,6 +371,7 @@ def _fetch_discovered(ids, query_id, progress, session):
                 session['removed'] = int(session.get('removed') or 0) + 1
             session['fetched_ids'].add(item_id)
         progress.fetched = len(session['fetched_ids'])
+        progress.ignored = _ignored_count(session)
         progress.phase = 'fetch'
         progress.emit()
         _publish_listings(session, complete=False)
@@ -355,9 +380,10 @@ def _fetch_discovered(ids, query_id, progress, session):
 def _recheck_unseen(progress, session):
     """Fetch cached listing ids the Update search did not return, and drop confirmed removals."""
     unseen = []
+    ignored = session.get('ignored_ids') or set()
     for item in session.get('baseline') or []:
         item_id = item.get('id')
-        if item_id and item_id not in session['seen_ids'] and item_id not in unseen:
+        if item_id and item_id not in session['seen_ids'] and item_id not in ignored and item_id not in unseen:
             unseen.append(item_id)
     query_id = session.get('query_id')
     progress.recheck_remaining = len(unseen)
@@ -385,6 +411,7 @@ def _recheck_unseen(progress, session):
             session['fetched_ids'].add(item_id)
         progress.recheck_remaining = max(len(unseen) - (index + len(chunk)), 0)
         progress.fetched = len(session['fetched_ids'])
+        progress.ignored = _ignored_count(session)
         progress.emit()
         _publish_listings(session, complete=False)
 
@@ -410,16 +437,37 @@ def _live_listing(row):
     return _normalize_item(row)
 
 
-def _remember_ignored_id(session, *item_ids):
+def _purged_ids(previous_items, kept_items):
+    """Return stored listing ids dropped by the current ignore filters."""
+    kept_ids = {item.get('id') for item in kept_items or [] if item.get('id')}
+    purged = []
+    for item in previous_items or []:
+        item_id = item.get('id')
+        if item_id and item_id not in kept_ids and item_id not in purged:
+            purged.append(item_id)
+    return purged
+
+
+def _remember_ignored_id(session, item_id, live_id=None):
     """Keep a filtered-out listing id for discovery, and drop the listing itself."""
     ignored = session.setdefault('ignored_ids', set())
-    for item_id in item_ids:
-        if not item_id:
-            continue
+    ignored_found = session.setdefault('ignored_found_ids', set())
+    if item_id:
+        ignored_found.add(item_id)
         ignored.add(item_id)
         if item_id in session['items']:
             session['items'].pop(item_id, None)
             session['removed'] = int(session.get('removed') or 0) + 1
+    if live_id and live_id != item_id:
+        ignored.add(live_id)
+        if live_id in session['items']:
+            session['items'].pop(live_id, None)
+            session['removed'] = int(session.get('removed') or 0) + 1
+
+
+def _ignored_count(session):
+    """Return how many discovered listings matched the ignore rules."""
+    return len(session.get('ignored_found_ids') or set())
 
 
 def _kept_listings(session):
@@ -451,7 +499,7 @@ def _publish_listings(session, complete=False):
         'indexed': session.get('indexed'),
         'partial': not complete,
     }
-    if complete or items or session.get('published'):
+    if complete or items or session.get('published') or session.get('purged'):
         store.save_listings(payload)
         session['published'] = True
         if session.get('on_update'):
@@ -572,6 +620,8 @@ def _item_filter_fields(item):
             extras['gem_level'] = number
         elif 'waystone tier' in name or name == 'map tier':
             extras['map_tier'] = number
+    if extras['gem_level'] is None:
+        extras['gem_level'] = uncut_gem_level(item)
     for req in item.get('requirements') or []:
         if str(req.get('name') or '').lower() == 'level':
             values = req.get('values') or []

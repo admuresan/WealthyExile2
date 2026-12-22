@@ -1,8 +1,14 @@
 # Read ARCHITECTURE.md before making changes.
 """Ignore rules that drop high-volume listings from scans, updates, and snapshots."""
+import re
 import uuid
 
 from app.services import store
+
+UNCUT_GEM_LEVEL = re.compile(
+    r'uncut\s+(?:skill|support|spirit)\s+gem\s*\(\s*level\s*(\d+)\s*\)',
+    re.IGNORECASE,
+)
 
 ANY_CATEGORY = 'any'
 
@@ -346,6 +352,11 @@ def _category_matches(item, category):
 
 def infer_category(item):
     """Return the best trade category for a stored listing."""
+    hay = _item_text(item)
+    if 'uncut support gem' in hay:
+        return 'gem.supportgem'
+    if 'uncut skill gem' in hay or 'uncut spirit gem' in hay:
+        return 'gem.activegem'
     stored = str((item or {}).get('category') or '').strip()
     if stored:
         return stored
@@ -409,6 +420,27 @@ def _filter_matches(item, key, expected):
     return True
 
 
+def uncut_gem_level(item):
+    """Read the uncut gem level from the item name, such as Uncut Skill Gem (Level 19)."""
+    match = UNCUT_GEM_LEVEL.search(_item_text(item, raw=True))
+    if not match:
+        return None
+    return _as_number(match.group(1))
+
+
+def _item_text(item, raw=False):
+    item = item or {}
+    parts = [
+        item.get('display_name'),
+        item.get('type_line'),
+        item.get('typeLine') if raw else None,
+        item.get('base_type'),
+        item.get('baseType') if raw else None,
+        item.get('name'),
+    ]
+    return ' '.join(str(part or '') for part in parts).lower()
+
+
 def _item_number(item, key):
     mapping = {
         'ilvl': item.get('ilvl'),
@@ -419,7 +451,10 @@ def _item_number(item, key):
         'stack_size': item.get('stack'),
         'map_tier': item.get('map_tier'),
     }
-    return _as_number(mapping.get(key))
+    value = mapping.get(key)
+    if key == 'gem_level' and value in (None, ''):
+        value = uncut_gem_level(item)
+    return _as_number(value)
 
 
 def _as_number(value):
