@@ -12,7 +12,7 @@ from app.services.http_client import (
     trade_hold_remaining,
 )
 from app.services import store
-from app.services.ignore import item_ignored, load_rules, search_categories, strip_ignored_items, uncut_gem_level
+from app.services.ignore import item_ignored, load_rules, strip_ignored_items, uncut_gem_level
 
 TRADE_SEARCH = 'https://www.pathofexile.com/api/trade2/search/poe2/'
 TRADE_FETCH = 'https://www.pathofexile.com/api/trade2/fetch/'
@@ -40,6 +40,7 @@ class ScanProgress:
         self.on_progress = on_progress
         self.buckets = {}
         self.expected_buckets = 0
+        self.locked_exist = None
         self.phase = 'search'
         self.fetched = 0
         self.fetch_total = 0
@@ -48,7 +49,7 @@ class ScanProgress:
 
     def bucket(self, name):
         if name not in self.buckets:
-            self.buckets[name] = {'total': None, 'ids': {}}
+            self.buckets[name] = {'total': None, 'ids': {}, 'collect': True}
         return self.buckets[name]
 
     def found(self):
@@ -57,13 +58,22 @@ class ScanProgress:
             ids.update(bucket['ids'])
         return len(ids)
 
+    def lock_exist(self, total):
+        """Keep the first full listing count for the rest of the scan."""
+        if self.locked_exist is None and total is not None:
+            self.locked_exist = int(total)
+
     def exist(self):
+        if self.locked_exist is not None:
+            return self.locked_exist
         known = [bucket['total'] for bucket in self.buckets.values() if bucket['total'] is not None]
         if not known:
             return None
         return sum(known)
 
     def totals_complete(self):
+        if self.locked_exist is not None:
+            return True
         if not self.buckets:
             return False
         if self.expected_buckets and len(self.buckets) < self.expected_buckets:
@@ -106,6 +116,8 @@ class ScanProgress:
         if self.expected_buckets:
             remaining_searches += max(self.expected_buckets - len(self.buckets), 0)
         for bucket in self.buckets.values():
+            if not bucket.get('collect', True):
+                continue
             total = bucket['total']
             found = len(bucket['ids'])
             if total is None:
@@ -239,22 +251,26 @@ def expected_remaining_searches(total, found, cap=SEARCH_CAP):
 
 
 def _collect_ids(account, league, progress, session, indexed=None):
-    """Learn priced and unpriced totals, then random-draw each side until complete."""
+    """Read the full listing count first, then split priced and unpriced draws."""
     extra_base = {}
     if indexed:
         extra_base['indexed'] = indexed
-    categories = search_categories(session.get('ignore_rules'))
-    jobs = []
-    for category in categories:
-        extra = dict(extra_base)
-        if category:
-            extra['category'] = category
-        priced = dict(extra, sale_type='priced')
-        unpriced = dict(extra, sale_type='unpriced')
-        suffix = category or 'any'
-        jobs.append((priced, f'priced:{suffix}'))
-        jobs.append((unpriced, f'unpriced:{suffix}'))
-    progress.expected_buckets = len(jobs)
+    first_extra = dict(extra_base, sale_type='any')
+    progress.expected_buckets = 1
+    progress.bucket('any:all')
+    progress.emit()
+    _search_bucket(account, league, first_extra, progress, session, 'any:all')
+    total = int(progress.bucket('any:all').get('total') or 0)
+    progress.lock_exist(total)
+    progress.bucket('any:all')['collect'] = False
+    progress.emit()
+    if total <= SEARCH_CAP:
+        return
+    jobs = [
+        (dict(extra_base, sale_type='priced'), 'priced:any'),
+        (dict(extra_base, sale_type='unpriced'), 'unpriced:any'),
+    ]
+    progress.expected_buckets = 1 + len(jobs)
     for extra, name in jobs:
         progress.bucket(name)
     progress.emit()
@@ -273,7 +289,8 @@ def _search_bucket(account, league, extra, progress, session, name):
         session['query_id'] = query_id
     result = list(data.get('result') or [])
     total = int(data.get('total') or 0)
-    bucket['total'] = total
+    if bucket['total'] is None:
+        bucket['total'] = total
     before = len(bucket['ids'])
     new_ids = []
     for item_id in result:

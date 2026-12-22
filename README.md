@@ -102,15 +102,16 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 
 The trade search API returns at most 100 listing ids per query and does not paginate. A full scan therefore:
 
-1. Searches the account’s public listings twice: once for priced listings and once for unpriced listings.
-2. Reads the total count for each group.
-3. If a group has more than 100 listings, repeats that same search. Each repeat returns another random set of up to 100 ids.
-4. Keeps drawing until every listing in that group has been seen. Ignored listing ids still count as found during that discovery, so the scan does not keep searching for items it will drop.
-5. Fetches newly discovered ids in batches of 10. Ignored listings are removed before the scan writes the browser cache.
+1. Searches the account’s public listings once and reads the full total from that first call.
+2. Keeps that exist total for the rest of the scan. Later split queries do not change it.
+3. If the total is over 100, searches priced listings and unpriced listings separately.
+4. If a priced or unpriced group has more than 100 listings, repeats that same search. Each repeat returns another random set of up to 100 ids.
+5. Keeps drawing until every listing in that group has been seen. Ignored listing ids still count as found during that discovery, so the scan does not keep searching for items it will drop.
+6. Fetches newly discovered ids in batches of 10. Ignored listings are removed before the scan writes the browser cache.
 
 Those searches are random draws, so later searches often rediscover ids that were already collected. The more listings a priced or unpriced group holds, the more repeated searches it takes to see the last missing ids. That is why a larger public stash makes a full scan slower, and why the slowdown is worse than a simple “one request per 100 items” count.
 
-The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown. After the first search returns, the status line shows how many listings exist, how many have been found, how many were ignored, the percent complete, and the ETA.
+The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown. After the first search returns, the status line shows how many listings exist, how many have been found, how many were ignored, the percent complete, and the ETA. The exist total is the full count from that first search and does not change while the scan splits into later queries.
 
 Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. While that existing-id fetch runs, the line under the status says Checking on x of y existing items. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
 
