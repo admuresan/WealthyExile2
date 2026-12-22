@@ -296,15 +296,16 @@ def _fetch_discovered(ids, query_id, progress, session):
         joined = ','.join(chunk)
         url = TRADE_FETCH + joined + '?query=' + urllib.parse.quote(str(query_id))
         data = request_json(url, retries=2, timeout=30)
-        for row in data.get('result') or []:
-            if not row:
-                continue
-            item = _normalize_item(row)
-            item_id = item.get('id')
-            if item_id:
-                session['items'][item_id] = item
-                session['fetched_ids'].add(item_id)
-        for item_id in chunk:
+        rows = list(data.get('result') or [])
+        for index, item_id in enumerate(chunk):
+            row = rows[index] if index < len(rows) else None
+            item = _live_listing(row)
+            if item:
+                live_id = item.get('id') or item_id
+                session['items'][live_id] = item
+            elif item_id in session['items']:
+                session['items'].pop(item_id, None)
+                session['removed'] = int(session.get('removed') or 0) + 1
             session['fetched_ids'].add(item_id)
         progress.fetched = len(session['fetched_ids'])
         progress.phase = 'fetch'
@@ -347,19 +348,24 @@ def _recheck_unseen(progress, session):
 
 
 def _fetch_listing_batch(ids, query_id):
-    """Fetch up to 10 listing ids. Missing rows are omitted so callers can treat them as gone."""
+    """Fetch up to 10 listing ids. Missing or gone rows are omitted so callers can drop them."""
     joined = ','.join(ids)
     url = TRADE_FETCH + joined + '?query=' + urllib.parse.quote(str(query_id))
     data = request_json(url, retries=2, timeout=30)
     found = {}
     for row in data.get('result') or []:
-        if not row:
-            continue
-        item = _normalize_item(row)
-        item_id = item.get('id')
+        item = _live_listing(row)
+        item_id = (item or {}).get('id')
         if item_id:
             found[item_id] = item
     return found
+
+
+def _live_listing(row):
+    """Return a normalized listing, or None when the trade site reports it gone."""
+    if not row or row.get('gone'):
+        return None
+    return _normalize_item(row)
 
 
 def _publish_listings(session, complete=False):

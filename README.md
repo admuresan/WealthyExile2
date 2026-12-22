@@ -87,7 +87,7 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 ## What the app does
 
 - **Scan listings** searches the trade site for every public listing posted by the saved account, including unpriced items, and discovers tab names from those listings.
-- **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search.
+- **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search. If the trade site marks a rechecked listing gone, Update removes it.
 - **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour. When item values change, the app stores a Pricing update snapshot.
 - **Scan and match** runs a full listing scan, refreshes prices if needed, matches items by name, and stores a snapshot.
 - The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table. Each tab total shows the computed value, then the if-sold listed total in brackets. The solid chart line is computed wealth. The dotted line is the if-sold listed total.
@@ -111,7 +111,7 @@ Those searches are random draws, so later searches often rediscover ids that wer
 
 The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown.
 
-Update avoids that full rediscovery. It uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return.
+Update avoids that full rediscovery. It uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. A fetch that comes back missing or marked gone removes that listing.
 
 ## Limitations
 
