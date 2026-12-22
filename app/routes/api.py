@@ -6,6 +6,7 @@ from app.content import CONTENT
 from app.services import store
 from app.services.http_client import HttpError
 from app.services.ignore import apply_ignore_to_listings, filter_catalog
+from app.services.item_popup import build_item_popup
 from app.services.listings import list_leagues as trade_leagues
 from app.services.matcher import catalog_rows, match_current, set_manual_price, set_price_override
 from app.services.scan_job import job_status, request_stop, reset_job, start_scan
@@ -267,6 +268,18 @@ def scan_and_match():
         ))
     except ValueError as exc:
         return _error(exc)
+
+
+@bp.route('/item-popup', methods=['POST'])
+def item_popup():
+    payload = _payload()
+    try:
+        popup = build_item_popup(payload.get('source'), payload.get('item'))
+        return jsonify({'ok': True, 'popup': popup})
+    except (ValueError, TypeError) as exc:
+        return _error(exc)
+    except HttpError as exc:
+        return _error(exc, 502)
 
 
 @bp.route('/manual-price', methods=['POST'])

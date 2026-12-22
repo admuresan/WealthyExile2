@@ -14,6 +14,10 @@
     knownTabs: new Set(),
     tabFilterReady: false,
     selectedCategory: '',
+    stashRows: [],
+    priceRows: [],
+    unpricedRows: [],
+    visibleDiffRows: [],
     selectedSnap: '',
     compareSnap: '',
     diffRows: [],
@@ -850,8 +854,12 @@
     });
     const body = $('stash-table').querySelector('tbody');
     body.innerHTML = '';
-    rows.forEach((row) => {
+    state.stashRows = rows;
+    rows.forEach((row, index) => {
       const tr = document.createElement('tr');
+      tr.className = 'item-row';
+      tr.dataset.itemSource = 'stash';
+      tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
         <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span></div></td>
         <td><span class="tab-pill" style="background:${tabColor(row.tab)}">${escapeHtml(row.tab || '')}</span></td>
@@ -907,8 +915,12 @@
     });
     const body = $('prices-table').querySelector('tbody');
     body.innerHTML = '';
-    rows.forEach((row) => {
+    state.priceRows = rows;
+    rows.forEach((row, index) => {
       const tr = document.createElement('tr');
+      tr.className = 'item-row';
+      tr.dataset.itemSource = 'prices';
+      tr.dataset.itemIndex = String(index);
       const overrideValue = row.override_amount == null ? '' : fmtNumber(row.override_amount);
       tr.innerHTML = `
         <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.name || '')}</span></div></td>
@@ -933,8 +945,12 @@
       .filter((row) => !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter));
     const body = $('unpriced-table').querySelector('tbody');
     body.innerHTML = '';
-    rows.forEach((row) => {
+    state.unpricedRows = rows;
+    rows.forEach((row, index) => {
       const tr = document.createElement('tr');
+      tr.className = 'item-row';
+      tr.dataset.itemSource = 'unpriced';
+      tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
         <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span></div></td>
         <td>${escapeHtml(row.tab || '')}</td>
@@ -1097,8 +1113,12 @@
       if (!qty && !priceChanged) return false;
       return !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter);
     }), state.sort.snapshots);
-    rows.forEach((row) => {
+    state.visibleDiffRows = rows;
+    rows.forEach((row, index) => {
       const tr = document.createElement('tr');
+      tr.className = 'item-row';
+      tr.dataset.itemSource = 'snapshot';
+      tr.dataset.itemIndex = String(index);
       const qty = Number(row.quantity_delta) || 0;
       const priceChanged = row.status === 'price';
       const lost = qty < 0;
@@ -1109,7 +1129,7 @@
       const listedChanged = row.change_theoretical != null && Number(row.change_theoretical) !== Number(row.change_divine || 0);
       const changeValue = listedChanged ? row.change_theoretical : row.change_divine;
       tr.innerHTML = `
-        <td>${escapeHtml(row.display_name || '')}</td>
+        <td><div class="item-cell"><span>${escapeHtml(row.display_name || '')}</span></div></td>
         <td class="${priceChanged ? deltaClass(changeValue) : deltaClass(qty)}">${escapeHtml(label)}</td>
         <td class="${priceChanged ? '' : deltaClass(qty)}">${qtyText}</td>
         <td>${fmtTriple(row.price, row)}</td>
@@ -1150,6 +1170,157 @@
     const secs = total % 60;
     if (!hours && !minutes) return `${secs}s`;
     return `${hours}h ${minutes}m`;
+  }
+
+  function itemRowFromEvent(event, rows) {
+    const tr = event.target.closest('tr.item-row');
+    if (!tr) return null;
+    const index = Number(tr.dataset.itemIndex);
+    if (!Number.isInteger(index) || !rows || !rows[index]) return null;
+    return rows[index];
+  }
+
+  function openItemFromRow(event, source, rows) {
+    const row = itemRowFromEvent(event, rows);
+    if (!row) return;
+    openItemPopup(source, row);
+  }
+
+  function closeItemPopup() {
+    const root = $('item-popup-root');
+    if (!root) return;
+    root.classList.add('hidden');
+    document.body.classList.remove('item-popup-open');
+  }
+
+  async function openItemPopup(source, row) {
+    const root = $('item-popup-root');
+    const body = $('item-popup-body');
+    if (!root || !body) return;
+    root.classList.remove('hidden');
+    document.body.classList.add('item-popup-open');
+    body.innerHTML = `<div class="item-popup-loading">${escapeHtml(content.item_popup_loading || 'Loading item…')}</div>`;
+    try {
+      const data = await api('/api/item-popup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, item: row }),
+      });
+      renderItemPopup(data.popup || {});
+    } catch (err) {
+      body.innerHTML = `<div class="item-popup-loading">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderItemPopup(popup) {
+    const body = $('item-popup-body');
+    if (!body) return;
+    const rarity = popup.rarity || 'normal';
+    const main = popup.main || {};
+    body.innerHTML = `
+      <article class="item-card item-rarity-${escapeHtml(rarity)}">
+        <header class="item-card-head">
+          <div class="item-card-title">
+            <h2 id="item-popup-title">${escapeHtml(popup.title || '')}</h2>
+            ${popup.subtitle ? `<div class="item-type">${escapeHtml(popup.subtitle)}</div>` : ''}
+          </div>
+          <button type="button" class="item-card-close" id="item-popup-close" aria-label="${escapeHtml(content.item_popup_close || 'Close')}">×</button>
+        </header>
+        <div class="item-hero">
+          ${popup.icon ? `<img src="${escapeHtml(popup.icon)}" alt="">` : ''}
+          <div class="item-hero-copy">
+            ${(popup.flags || []).map((flag) => `<div class="item-flag">${escapeHtml(flag)}</div>`).join('')}
+            ${main.item_level ? `<div class="muted-line">Item Level: ${escapeHtml(main.item_level)}</div>` : ''}
+            ${main.level != null && main.level !== '' ? `<div class="muted-line">Level: ${escapeHtml(main.level)}</div>` : ''}
+            ${main.quality != null && main.quality !== '' ? `<div class="muted-line">Quality: +${escapeHtml(main.quality)}%</div>` : ''}
+            ${main.tier != null && main.tier !== '' ? `<div class="muted-line">Waystone Tier: ${escapeHtml(main.tier)}</div>` : ''}
+            ${main.stack ? `<div class="muted-line">Stack Size: ${escapeHtml(main.stack)}</div>` : ''}
+          </div>
+        </div>
+        ${renderItemMain(popup.layout, main)}
+        <div class="item-actions">
+          ${popup.poedb_url ? `<a class="btn" href="${escapeHtml(popup.poedb_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(popup.poedb_label || content.item_poedb || 'poedb info')}</a>` : ''}
+        </div>
+        <section class="item-details" id="item-details">
+          <button type="button" class="item-details-toggle" id="item-details-toggle">${escapeHtml(content.item_details || 'Details')}</button>
+          <div class="item-details-body">${renderItemDetails(popup.details || [])}</div>
+        </section>
+      </article>`;
+    const closeBtn = $('item-popup-close');
+    if (closeBtn) closeBtn.addEventListener('click', closeItemPopup);
+    const toggle = $('item-details-toggle');
+    if (toggle) {
+      toggle.addEventListener('click', () => {
+        const pane = $('item-details');
+        if (!pane) return;
+        pane.classList.toggle('open');
+        toggle.textContent = pane.classList.contains('open')
+          ? (content.item_details_hide || 'Hide details')
+          : (content.item_details || 'Details');
+      });
+    }
+  }
+
+  function renderItemMain(layout, main) {
+    const parts = [];
+    if (main.unidentified) {
+      parts.push('<div class="item-sep"></div><div class="item-section"><div class="item-flag">Unidentified</div></div>');
+    }
+    if ((main.properties || []).length) {
+      parts.push('<div class="item-sep"></div><div class="item-section">' + main.properties.map((row) => (
+        `<div class="item-prop">${row.label ? `<span class="label">${escapeHtml(row.label)}: </span>` : ''}${escapeHtml(row.value || row.text || '')}</div>`
+      )).join('') + '</div>');
+    }
+    if ((main.requirements || []).length) {
+      parts.push('<div class="item-sep"></div><div class="item-section">' + main.requirements.map((row) => (
+        `<div class="item-req">${escapeHtml(row.text || row.value || '')}</div>`
+      )).join('') + '</div>');
+    }
+    (main.mods || []).forEach((group) => {
+      parts.push('<div class="item-sep"></div><div class="item-section">' + (group.lines || []).map((line) => (
+        `<div class="item-mod ${escapeHtml(group.kind || 'explicit')}">${escapeHtml(line)}</div>`
+      )).join('') + '</div>');
+    });
+    if (main.description) {
+      parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-desc">${escapeHtml(main.description)}</div>${main.usage ? `<div class="item-usage">${escapeHtml(main.usage)}</div>` : ''}</div>`);
+    } else if (main.usage) {
+      parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-usage">${escapeHtml(main.usage)}</div></div>`);
+    }
+    if (main.secondary) {
+      parts.push(`<div class="item-section left"><div class="item-usage">${escapeHtml(main.secondary)}</div></div>`);
+    }
+    (main.gem_tabs || []).forEach((tab) => {
+      const props = (tab.properties || []).map((row) => `<div class="item-prop">${escapeHtml((row.name ? row.name + ': ' : '') + ((row.values || []).join(', ')))}</div>`).join('');
+      parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-prop">${escapeHtml(tab.name || 'Gem')}</div>${props}${tab.descr_text ? `<div class="item-desc">${escapeHtml(tab.descr_text)}</div>` : ''}</div>`);
+    });
+    if ((main.flavour || []).length) {
+      parts.push('<div class="item-sep"></div><div class="item-flavour">' + main.flavour.map((line) => escapeHtml(line)).join('<br>') + '</div>');
+    }
+    if ((main.prices || []).length) {
+      parts.push('<div class="item-section">' + main.prices.map((row) => (
+        `<div class="item-price-row">${escapeHtml(row.label)}: ${escapeHtml(row.value)}</div>`
+      )).join('') + '</div>');
+    }
+    if ((layout === 'equipment' || layout === 'jewel' || layout === 'tablet' || layout === 'flask' || layout === 'waystone') && !(main.mods || []).length && !main.unidentified) {
+      parts.push(`<div class="item-section left"><div class="item-desc">${escapeHtml(content.item_mods_pending || 'Rolled affixes appear after the next scan or Update.')}</div></div>`);
+    }
+    if (!parts.length) {
+      parts.push(`<div class="item-section left"><div class="item-desc">${escapeHtml(content.item_popup_empty || 'No extra item text is stored for this row yet.')}</div></div>`);
+    }
+    return parts.join('');
+  }
+
+  function renderItemDetails(sections) {
+    if (!sections.length) {
+      return `<div class="item-desc">${escapeHtml(content.item_details_empty || 'No extra metadata.')}</div>`;
+    }
+    return sections.map((section) => `
+      <div class="item-detail-section">
+        <h3>${escapeHtml(section.title || '')}</h3>
+        ${(section.rows || []).map((row) => `
+          <div class="item-detail-row"><span>${escapeHtml(row.label || '')}</span><b>${escapeHtml(row.value || '')}</b></div>
+        `).join('')}
+      </div>`).join('');
   }
 
   function escapeHtml(value) {
@@ -1375,7 +1546,17 @@
   });
   $('prices-filter').addEventListener('input', renderPrices);
   $('unpriced-filter').addEventListener('input', renderUnpriced);
+  $('stash-table').addEventListener('click', (event) => {
+    openItemFromRow(event, 'stash', state.stashRows);
+  });
+  $('diff-table').addEventListener('click', (event) => {
+    openItemFromRow(event, 'snapshot', state.visibleDiffRows);
+  });
   $('prices-table').addEventListener('click', async (event) => {
+    if (!event.target.closest('.manual-box, input, select, button')) {
+      openItemFromRow(event, 'prices', state.priceRows);
+      return;
+    }
     const btn = event.target.closest('.save-override');
     if (!btn) return;
     const key = btn.getAttribute('data-key');
@@ -1397,6 +1578,10 @@
   });
   $('snap-filter').addEventListener('input', renderDiffTable);
   $('unpriced-table').addEventListener('click', async (event) => {
+    if (!event.target.closest('.manual-box, input, select, button')) {
+      openItemFromRow(event, 'unpriced', state.unpricedRows);
+      return;
+    }
     const btn = event.target.closest('.save-manual');
     if (!btn) return;
     const key = btn.getAttribute('data-key');
@@ -1683,5 +1868,11 @@
       /* Keep the loaded page if scan status is unavailable. */
     }
   }
+  if ($('item-popup-backdrop')) $('item-popup-backdrop').addEventListener('click', closeItemPopup);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('item-popup-root') && !$('item-popup-root').classList.contains('hidden')) {
+      closeItemPopup();
+    }
+  });
   boot();
 })();

@@ -91,7 +91,7 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 - **Ignore listings** in Settings lets you add rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Those rules stay with this browser's settings.
 - **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour. When item values change, the app stores a Pricing update snapshot.
 - **Scan and match** runs a full listing scan, refreshes prices if needed, matches items by name, and stores a snapshot.
-- The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table. Each tab total shows the computed value, then the if-sold listed total in brackets. The solid chart line is computed wealth. The dotted line is the if-sold listed total.
+- The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table. Each tab total shows the computed value, then the if-sold listed total in brackets. The solid chart line is computed wealth. The dotted line is the if-sold listed total. Click an item on Stash, Snapshots, Prices, or Unpriced to open a popup. The top of the popup is a category card: equipment-style items show properties and affixes, gems show level and skill text, and currency describes what the item does. Details at the bottom expands extra metadata. If poedb has a Path of Exile 2 page for that specific item, poedb info opens that page. If the stored listing is missing those card fields, the popup fetches that listing by id and does not search.
 - Min unit and Min total hide items below the amount you enter, converting through Chaos, Exalted, or Divine.
 - Snapshots compare the selected scan with the previous one. Listing snapshots are labeled by age. Price refreshes appear as Pricing update. The summary shows the time between those snapshots, the wealth change, and the divine per hour that change represents. A listing snapshot lists items that were lost or gained, including unpriced items. A Pricing update also lists items whose prices changed. If an unpriced item has a listing price, that listed value is shown in the change. The app keeps the 10 most recent listing snapshots and the 10 most recent pricing updates.
 - Prices shows poe.ninja values by category. You can save an override in Exalted, Chaos, or Divine.
@@ -112,7 +112,7 @@ Those searches are random draws, so later searches often rediscover ids that wer
 
 The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown. After the first search returns, the status line shows how many listings exist, how many have been found, how many were ignored, the percent complete, and the ETA.
 
-Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
+Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. While that existing-id fetch runs, the line under the status says Checking on x of y existing items. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
 
 ## Limitations
 
@@ -146,6 +146,7 @@ A daily **Update** after the first full scan is usually much shorter, because it
 
 ## Notes
 
+- Click an item name on Stash, Snapshots, Prices, or Unpriced to open its popup. Details expands the metadata that is not already on the main card. poedb info appears only when a specific Path of Exile 2 poedb page exists for that item. If an older listing is missing mods or other card fields, the popup fetches that listing by id. It does not search the trade site. Searches run only for Scan listings, Update, and Scan and match.
 - Price overrides on the Prices tab stay in place when poe.ninja values refresh.
 - Displayed numbers use at most 1 decimal place.
 - Drag the chart corner to resize it. The size is kept in this browser after reload. Until you resize it, the chart fills down to the bottom of the converter. Hover a point to see computed and listed-sale wealth at that snapshot. The selector under the chart always shows the full snapshot range. By default every snapshot is selected. Drag the handles to filter which times the chart plots, or extend the selection again.

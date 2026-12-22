@@ -393,10 +393,12 @@ def _recheck_unseen(progress, session):
         return
     if not query_id:
         raise RuntimeError('Update could not recheck existing listings because the search id was missing')
-    set_trade_activity('recheck', 'Checking existing listings')
-    for index in range(0, len(unseen), FETCH_BATCH):
+    total = len(unseen)
+    set_trade_activity('recheck', f'Checking on 0 of {total} existing items')
+    for index in range(0, total, FETCH_BATCH):
         chunk = unseen[index:index + FETCH_BATCH]
-        set_trade_activity('recheck', f'Checking existing listings: {min(index + len(chunk), len(unseen))}/{len(unseen)}')
+        checked = min(index + len(chunk), total)
+        set_trade_activity('recheck', f'Checking on {checked} of {total} existing items')
         found = _fetch_listing_batch(chunk, query_id)
         for item_id in chunk:
             item = found.get(item_id)
@@ -414,6 +416,7 @@ def _recheck_unseen(progress, session):
         progress.ignored = _ignored_count(session)
         progress.emit()
         _publish_listings(session, complete=False)
+    set_trade_activity('fetch', 'Fetching listings')
 
 
 def _fetch_listing_batch(ids, query_id):
@@ -591,7 +594,117 @@ def _normalize_item(row):
         'mirrored': bool(item.get('mirrored')),
         'sanctified': bool(item.get('sanctified')),
         'foil': bool(item.get('foilVariation') or item.get('foil')),
+        **_item_display_fields(item),
     }
+
+
+def listing_needs_details(item):
+    """Return True when a stored listing is missing popup display metadata."""
+    if not item:
+        return False
+    if item.get('detail_ready'):
+        return False
+    return True
+
+
+def _item_display_fields(item):
+    """Keep the trade fields needed to draw an item popup."""
+    return {
+        'detail_ready': True,
+        'properties': _plain_stat_lines(item.get('properties')),
+        'additional_properties': _plain_stat_lines(item.get('additionalProperties')),
+        'requirements': _plain_stat_lines(item.get('requirements')),
+        'implicit_mods': _plain_mods(item.get('implicitMods')),
+        'explicit_mods': _plain_mods(item.get('explicitMods')),
+        'enchant_mods': _plain_mods(item.get('enchantMods')),
+        'crafted_mods': _plain_mods(item.get('craftedMods')),
+        'fractured_mods': _plain_mods(item.get('fracturedMods')),
+        'desecrated_mods': _plain_mods(item.get('desecratedMods')),
+        'rune_mods': _plain_mods(item.get('runeMods')),
+        'utility_mods': _plain_mods(item.get('utilityMods')),
+        'flavour_text': _plain_mods(item.get('flavourText')),
+        'descr_text': _plain_text(item.get('descrText')),
+        'sec_descr_text': _plain_text(item.get('secDescrText')),
+        'sockets': _plain_sockets(item.get('sockets')),
+        'gem_tabs': _plain_gem_tabs(item.get('gemTabs')),
+        'max_stack': item.get('maxStackSize'),
+        'inventory_w': item.get('w'),
+        'inventory_h': item.get('h'),
+        'duplicated': bool(item.get('duplicated')),
+        'split': bool(item.get('split')),
+        'unidentified_tier': item.get('unidentifiedTier'),
+    }
+
+
+def _plain_stat_lines(rows):
+    lines = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        values = []
+        for value in row.get('values') or []:
+            if isinstance(value, (list, tuple)) and value:
+                text = _plain_text(value[0])
+            else:
+                text = _plain_text(value)
+            if text:
+                values.append(text)
+        name = _plain_text(row.get('name'))
+        if not name and not values:
+            continue
+        lines.append({
+            'name': name,
+            'values': values,
+            'display_mode': row.get('displayMode'),
+        })
+    return lines
+
+
+def _plain_mods(rows):
+    lines = []
+    for row in rows or []:
+        if isinstance(row, dict):
+            text = _plain_text(row.get('description') or row.get('text') or row.get('name'))
+        else:
+            text = _plain_text(row)
+        if text:
+            lines.append(text)
+    return lines
+
+
+def _plain_sockets(rows):
+    sockets = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        sockets.append({
+            'group': row.get('group'),
+            'attr': row.get('attr') or '',
+            's_colour': row.get('sColour') or '',
+        })
+    return sockets
+
+
+def _plain_gem_tabs(rows):
+    tabs = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        tabs.append({
+            'name': _plain_text(row.get('name')),
+            'properties': _plain_stat_lines(row.get('properties')),
+            'descr_text': _plain_text(row.get('descrText') or row.get('secDescrText')),
+        })
+    return tabs
+
+
+def _plain_text(value):
+    text = str(value or '')
+    text = re.sub(r'<[^>]+>', '', text)
+    text = re.sub(r'\[([^\]|]+)\|([^\]]+)\]', r'\2', text)
+    text = re.sub(r'\[([^\]]+)\]', r'\1', text)
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    return ' '.join(text.split())
 
 
 def _item_filter_fields(item):

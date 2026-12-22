@@ -25,6 +25,7 @@ _TRADE_HITS = {}
 _TRADE_STATE_LOADED = False
 _ACTIVITY_LOCK = threading.Lock()
 _ACTIVITY = {'kind': '', 'text': '', 'wait_until': 0.0}
+_RECHECK_TEXT = ''
 
 
 class HttpError(Exception):
@@ -55,11 +56,16 @@ def _check_cancel():
 
 def set_trade_activity(kind, text, wait_seconds=0):
     """Remember what the scanner is doing so the status line can show it."""
+    global _RECHECK_TEXT
     wait_until = time.time() + max(float(wait_seconds or 0), 0) if wait_seconds else 0.0
     with _ACTIVITY_LOCK:
         _ACTIVITY['kind'] = kind or ''
         _ACTIVITY['text'] = text or ''
         _ACTIVITY['wait_until'] = wait_until
+        if kind == 'recheck':
+            _RECHECK_TEXT = text or ''
+        elif kind not in ('wait', 'retry'):
+            _RECHECK_TEXT = ''
 
 
 def current_trade_activity():
@@ -68,11 +74,15 @@ def current_trade_activity():
         kind = _ACTIVITY.get('kind') or ''
         text = _ACTIVITY.get('text') or ''
         wait_until = float(_ACTIVITY.get('wait_until') or 0)
+        recheck_text = _RECHECK_TEXT
     remaining = max(wait_until - time.time(), 0.0)
     if remaining > 0:
         seconds = int(remaining + 0.999)
         text = f'Waiting for rate limit: {seconds}s'
         kind = 'wait'
+    elif recheck_text:
+        kind = 'recheck'
+        text = recheck_text
     return {
         'kind': kind,
         'text': text,
@@ -83,7 +93,16 @@ def current_trade_activity():
 
 def clear_trade_activity():
     """Clear the scan activity after a job finishes."""
+    global _RECHECK_TEXT
+    with _ACTIVITY_LOCK:
+        _RECHECK_TEXT = ''
     set_trade_activity('', '')
+
+
+def _current_recheck_text():
+    """Return the Update existing-id progress text, if that fetch is running."""
+    with _ACTIVITY_LOCK:
+        return _RECHECK_TEXT
 
 
 def _sleep_interruptible(seconds, wait_activity=False):
@@ -184,7 +203,11 @@ def _note_request_activity(url, method):
     if '/api/trade2/search/' in (url or '') and method == 'POST':
         set_trade_activity('search', 'Running search')
     elif '/api/trade2/fetch/' in (url or ''):
-        set_trade_activity('fetch', 'Fetching listings')
+        recheck_text = _current_recheck_text()
+        if recheck_text:
+            set_trade_activity('recheck', recheck_text)
+        else:
+            set_trade_activity('fetch', 'Fetching listings')
     elif _is_trade_url(url):
         set_trade_activity('request', 'Contacting trade site')
 

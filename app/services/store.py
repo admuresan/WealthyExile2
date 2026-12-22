@@ -49,6 +49,7 @@ CACHE_FILES = (
     'snapshots.json',
     'trade_filters.json',
     'rate_limit.json',
+    'poedb.json',
 )
 
 
