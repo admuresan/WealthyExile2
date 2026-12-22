@@ -396,12 +396,17 @@ def _fetch_discovered(ids, query_id, progress, session):
 
 def _recheck_unseen(progress, session):
     """Fetch cached listing ids the Update search did not return, and drop confirmed removals."""
-    unseen = []
+    unseen_items = []
+    unseen_ids = set()
     ignored = session.get('ignored_ids') or set()
     for item in session.get('baseline') or []:
         item_id = item.get('id')
-        if item_id and item_id not in session['seen_ids'] and item_id not in ignored and item_id not in unseen:
-            unseen.append(item_id)
+        if item_id and item_id not in session['seen_ids'] and item_id not in ignored and item_id not in unseen_ids:
+            unseen_items.append(item)
+            unseen_ids.add(item_id)
+    values = _matched_total_values()
+    unseen_items.sort(key=lambda item: _existing_total_value(item, values), reverse=True)
+    unseen = [item.get('id') for item in unseen_items]
     query_id = session.get('query_id')
     progress.recheck_remaining = len(unseen)
     progress.phase = 'recheck'
@@ -434,6 +439,41 @@ def _recheck_unseen(progress, session):
         progress.emit()
         _publish_listings(session, complete=False)
     set_trade_activity('fetch', 'Fetching listings')
+
+
+def _matched_total_values():
+    """Return current total values keyed by listing id."""
+    matched = store.load_matched()
+    values = {}
+    for row in (matched.get('priced') or []) + (matched.get('unpriced') or []):
+        item_id = row.get('id')
+        if item_id:
+            values[str(item_id)] = _row_total_value(row)
+    return values
+
+
+def _existing_total_value(item, values):
+    """Return the current total value used to order an existing listing recheck."""
+    item_id = str((item or {}).get('id') or '')
+    if item_id in values:
+        return values[item_id]
+    return _row_total_value(item)
+
+
+def _row_total_value(row):
+    """Return computed total value, or listed total when the item is unpriced."""
+    row = row or {}
+    if row.get('total_divine') is not None:
+        try:
+            return float(row.get('total_divine'))
+        except (TypeError, ValueError):
+            pass
+    if row.get('listed_divine') is not None:
+        try:
+            return float(row.get('listed_divine'))
+        except (TypeError, ValueError):
+            pass
+    return 0.0
 
 
 def _fetch_listing_batch(ids, query_id):

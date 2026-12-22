@@ -87,7 +87,7 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 ## What the app does
 
 - **Scan listings** searches the trade site for every public listing posted by the saved account, including unpriced items, and discovers tab names from those listings.
-- **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search. If the trade site marks a rechecked listing gone, Update removes it. Ignore rules in Settings drop matching listings from the scan and skip rechecking them.
+- **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search, starting with the highest current total value. If the trade site marks a rechecked listing gone, Update removes it. Ignore rules in Settings drop matching listings from the scan and skip rechecking them.
 - **Ignore listings** in Settings starts with default rules for Waystones, Skill Gems at gem level 19 or lower, Support Gems, non-unique Tablets, Ultimatum Keys, and Baryas. You can add or remove rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Saved changes stay with this browser's settings and are not replaced later.
 - **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically on the Settings interval, which starts at 6 hours. When item values change, the app stores a Pricing update snapshot.
 - **Scan and match** runs a full listing scan, refreshes prices if they are missing or older than the saved pricing frequency, matches items by name, and stores a snapshot.
@@ -113,7 +113,7 @@ Those searches are random draws, so later searches often rediscover ids that wer
 
 The app waits about 11 seconds between searches and about 6 seconds between fetches, and it follows the live trade-site rate-limit headers. If the site asks for a longer wait, the scan pauses and the status line shows the countdown. After the first search returns, the status line shows how many listings exist, how many have been found, how many were ignored, the percent complete, and the ETA. The exist total is the full count from that first search and does not change while the scan splits into later queries.
 
-Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. While that existing-id fetch runs, the line under the status says Checking on x of y existing items. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
+Update avoids that full rediscovery. It first drops stored listings that match the current ignore filters, then uses the smallest listed-time filter that still covers the time since the last scan, then fetches cached ids the recent search did not return. Those existing ids are checked from highest current total value to lowest, so the largest wealth changes show up first. While that existing-id fetch runs, the line under the status says Checking on x of y existing items. Purged ids are not fetched again. A fetch that comes back missing or marked gone removes that listing.
 
 ## Limitations
 
