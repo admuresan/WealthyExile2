@@ -148,6 +148,7 @@ def scan_account(account, league, on_progress=None, on_update=None, indexed=None
         'items': {},
         'fetched_ids': set(),
         'seen_ids': set(),
+        'ignored_ids': set(),
         'query_id': None,
         'on_update': on_update,
         'published': False,
@@ -261,9 +262,10 @@ def _search_bucket(account, league, extra, progress, session, name):
     for item_id in result:
         session['seen_ids'].add(item_id)
         if item_id not in bucket['ids']:
+            # Keep ignored listing ids in the bucket so discovery can finish.
             bucket['ids'][item_id] = query_id
             new_ids.append(item_id)
-        elif item_id not in session['fetched_ids']:
+        elif item_id not in session['fetched_ids'] and item_id not in session['ignored_ids']:
             new_ids.append(item_id)
     progress.emit()
     if new_ids:
@@ -272,6 +274,7 @@ def _search_bucket(account, league, extra, progress, session, name):
 
 
 def _bucket_complete(bucket):
+    """A bucket is complete when every search id has been seen, including ignored listings."""
     total = int(bucket.get('total') or 0)
     found = len(bucket.get('ids') or {})
     return total <= 0 or found >= total
@@ -334,6 +337,7 @@ def _fetch_discovered(ids, query_id, progress, session):
             row = rows[index] if index < len(rows) else None
             item = _live_listing(row)
             if item and item_ignored(item, session.get('ignore_rules')):
+                _remember_ignored_id(session, item_id, item.get('id'))
                 item = None
             if item:
                 live_id = item.get('id') or item_id
@@ -371,6 +375,7 @@ def _recheck_unseen(progress, session):
         for item_id in chunk:
             item = found.get(item_id)
             if item and item_ignored(item, session.get('ignore_rules')):
+                _remember_ignored_id(session, item_id, item.get('id'))
                 item = None
             if item:
                 session['items'][item_id] = item
@@ -405,9 +410,34 @@ def _live_listing(row):
     return _normalize_item(row)
 
 
+def _remember_ignored_id(session, *item_ids):
+    """Keep a filtered-out listing id for discovery, and drop the listing itself."""
+    ignored = session.setdefault('ignored_ids', set())
+    for item_id in item_ids:
+        if not item_id:
+            continue
+        ignored.add(item_id)
+        if item_id in session['items']:
+            session['items'].pop(item_id, None)
+            session['removed'] = int(session.get('removed') or 0) + 1
+
+
+def _kept_listings(session):
+    """Return listings that should be written, without filtered-out ids."""
+    ignored = session.get('ignored_ids') or set()
+    kept = []
+    for item in session['items'].values():
+        item_id = item.get('id')
+        if item_id and item_id in ignored:
+            continue
+        kept.append(item)
+    items, _removed = strip_ignored_items(kept, session.get('ignore_rules'))
+    return items
+
+
 def _publish_listings(session, complete=False):
     """Save the listings discovered so far and notify the UI."""
-    items, _removed = strip_ignored_items(session['items'].values(), session.get('ignore_rules'))
+    items = _kept_listings(session)
     session['items'] = {item.get('id'): item for item in items if item.get('id')}
     items.sort(key=lambda row: (row.get('tab') or '', row.get('display_name') or ''))
     tabs = _tab_summary(items)

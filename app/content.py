@@ -310,7 +310,7 @@ CONTENT = {
             'view': 'settings',
             'title': 'Settings',
             'what': 'Settings stores the account and league used for scans in this browser.',
-            'how': 'Confirm the account and league in the toolbar, then click Save settings. Ignore listings lets you add rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Ignored items are not kept in scans or snapshots. The last price refresh time is shown here. Prices also refresh automatically about once an hour. Clear cache deletes saved snapshots, listing ids, and matched scan data from this browser. Account settings, ignore rules, poe.ninja prices, manuals, and overrides stay in place.',
+            'how': 'Confirm the account and league in the toolbar, then click Save settings. Ignore listings lets you add rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Ignored items are not kept in scans or snapshots. During a scan their listing ids still count as found, then those ignored listings are dropped before the cache is written. The last price refresh time is shown here. Prices also refresh automatically about once an hour. Clear cache deletes saved snapshots, listing ids, and matched scan data from this browser. Account settings, ignore rules, poe.ninja prices, manuals, and overrides stay in place.',
             'when': 'Save after changing account or league, before scanning. Clear cache when you want to start from an empty scan history.',
         },
         {

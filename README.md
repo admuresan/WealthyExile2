@@ -105,8 +105,8 @@ The trade search API returns at most 100 listing ids per query and does not pagi
 1. Searches the account’s public listings twice: once for priced listings and once for unpriced listings.
 2. Reads the total count for each group.
 3. If a group has more than 100 listings, repeats that same search. Each repeat returns another random set of up to 100 ids.
-4. Keeps drawing until every listing in that group has been seen.
-5. Fetches newly discovered ids in batches of 10.
+4. Keeps drawing until every listing in that group has been seen. Ignored listing ids still count as found during that discovery, so the scan does not keep searching for items it will drop.
+5. Fetches newly discovered ids in batches of 10. Ignored listings are removed before the scan writes the browser cache.
 
 Those searches are random draws, so later searches often rediscover ids that were already collected. The more listings a priced or unpriced group holds, the more repeated searches it takes to see the last missing ids. That is why a larger public stash makes a full scan slower, and why the slowdown is worse than a simple “one request per 100 items” count.
 
@@ -154,5 +154,5 @@ A daily **Update** after the first full scan is usually much shorter, because it
 - Delete on the Snapshots tab removes that snapshot and restores the previous remaining scan if that snapshot was the latest one.
 - Snapshot history keeps 10 listing snapshots and 10 pricing updates. Older snapshots are dropped, and current listed items stay in the stash even if they last changed earlier.
 - Settings has Clear cache, which removes this browser's saved snapshots, listing ids, and matched scan data. Account settings, ignore rules, prices, manuals, and overrides stay in place.
-- Settings also has Ignore listings. Add a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Ignored listings are left out of scans and snapshots, and Update does not recheck them.
+- Settings also has Ignore listings. Add a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Ignored listings are left out of scans and snapshots, and Update does not recheck them. During discovery those ignored ids still count as found, then they are dropped before the cache is written.
 - poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. PoE 2 economy data on poe.ninja updates about hourly, so the automatic refresh waits at least an hour between downloads and fetches categories one at a time.
