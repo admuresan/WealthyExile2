@@ -47,7 +47,7 @@ pip install -r requirements.txt
 python launch_dev.py
 ```
 
-After the server starts, open [http://127.0.0.1:6012](http://127.0.0.1:6012). On first load the account and league fields are empty. Enter the account name exactly as it appears on the trade site, including the `#tag`, choose the league, save, then run a full scan.
+After the server starts, open [http://127.0.0.1:6012](http://127.0.0.1:6012). On first load the account and league fields are empty. A new browser starts with the default ignore rules and a 6-hour pricing update frequency. Enter the account name exactly as it appears on the trade site, including the `#tag`, choose the league, save, then run a full scan.
 
 poe.ninja prices, league lists, trade filters, and rate-limit state stay in the local `cache/` folder. Account settings, ignore rules, listings, matched wealth, snapshots, manuals, and overrides stay in this browser. The `cache/` folder is git-ignored.
 
@@ -81,16 +81,16 @@ Keep the number of public listed tabs small. A full scan has to rediscover every
 1. Mark only the tabs you actually want tracked as public.
 2. Run **Scan listings** or **Scan and match** once at the start. Hover those buttons for the same warning: they are long processes and belong at the beginning.
 3. After that first full scan, use **Update** about once a day, or after a listing, reprice, or sale. Update looks at recent listings and rechecks the ids already stored, so it is the preferred follow-up.
-4. Prices refresh automatically about once an hour while the app is running. Use **Refresh prices** when you want a sooner update. That step does not rescan listings. If item values change, Snapshots shows a Pricing update with the items whose prices moved.
+4. Prices refresh automatically on the Settings interval while the app is running. The default is every 6 hours. Use **Refresh prices** when you want a sooner update. That step does not rescan listings. If item values change, Snapshots shows a Pricing update with the items whose prices moved.
 5. Run another full scan only when you make new tabs public, or when the last scan is older than the trade site’s longest listed-time filter.
 
 ## What the app does
 
 - **Scan listings** searches the trade site for every public listing posted by the saved account, including unpriced items, and discovers tab names from those listings.
 - **Update** refreshes listings from the time since the last scan, then rechecks cached listing ids that were not in that recent search. If the trade site marks a rechecked listing gone, Update removes it. Ignore rules in Settings drop matching listings from the scan and skip rechecking them.
-- **Ignore listings** in Settings lets you add rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Those rules stay with this browser's settings.
-- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically about once an hour. When item values change, the app stores a Pricing update snapshot.
-- **Scan and match** runs a full listing scan, refreshes prices if needed, matches items by name, and stores a snapshot.
+- **Ignore listings** in Settings starts with default rules for Waystones, Skill Gems at gem level 19 or lower, Support Gems, non-unique Tablets, Ultimatum Keys, and Baryas. You can add or remove rules that start with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, and item level. Saved changes stay with this browser's settings and are not replaced later.
+- **Refresh prices** downloads current poe.ninja values. Catalog overrides stay in place. The same download also runs automatically on the Settings interval, which starts at 6 hours. When item values change, the app stores a Pricing update snapshot.
+- **Scan and match** runs a full listing scan, refreshes prices if they are missing or older than the saved pricing frequency, matches items by name, and stores a snapshot.
 - The Stash view shows tracked wealth, a resizable wealth-over-time chart, a rates table, a currency converter, a tab breakdown, tab checkboxes, and a sortable item table. Each tab total shows the computed value, then the if-sold listed total in brackets. The solid chart line is computed wealth. The dotted line is the if-sold listed total. Click an item on Stash, Snapshots, Prices, or Unpriced to open a popup. The top of the popup is a category card: equipment-style items show properties and affixes, gems show level and skill text, and currency describes what the item does. Details at the bottom expands extra metadata. If poedb has a Path of Exile 2 page for that specific item, poedb info opens that page. If the stored listing is missing those card fields, the popup fetches that listing by id and does not search.
 - Min unit and Min total hide items below the amount you enter, converting through Chaos, Exalted, or Divine.
 - Snapshots compare the selected scan with the previous one. Listing snapshots are labeled by age. Price refreshes appear as Pricing update. The summary shows the time between those snapshots, the wealth change, and the divine per hour that change represents. A listing snapshot lists items that were lost or gained, including unpriced items. A Pricing update also lists items whose prices changed. If an unpriced item has a listing price, that listed value is shown in the change. The app keeps the 10 most recent listing snapshots and the 10 most recent pricing updates.
@@ -123,7 +123,7 @@ Update avoids that full rediscovery. It first drops stored listings that match t
 - Full scans are long. Rate-limit waits can make them longer than the table below.
 - poe.ninja prices cover catalog items. Rares and other unmatched items need a manual price if they should count toward wealth.
 - The app tracks listed wealth for one saved account and league at a time, in the browser that saved them.
-- A different browser, or a cleared browser store, starts empty and needs its own scan.
+- A different browser, or a cleared browser store, starts with the default ignore rules and needs its own scan.
 - Scan requests use a 30-second timeout. A stopped or failed scan keeps the listings already fetched.
 
 ## Approximate full-scan time
@@ -155,6 +155,7 @@ A daily **Update** after the first full scan is usually much shorter, because it
 - Rates is a matrix with EX, EX-II, EX-III, C, C-II, C-III, and D on both the top and the side. Only the upper half is filled, and the numbers have no currency suffix. Drag the rates corner to resize it; the text resizes to fill the cells, and the size is kept after reload. Hover a rates cell to highlight its row and column in light green and mark that cell with a border. II is the Greater orb and III is the Perfect orb. Convert turns a typed amount from one of those currencies into another.
 - Delete on the Snapshots tab removes that snapshot and restores the previous remaining scan if that snapshot was the latest one.
 - Snapshot history keeps 10 listing snapshots and 10 pricing updates. Older snapshots are dropped, and current listed items stay in the stash even if they last changed earlier.
-- Settings has Clear cache, which removes this browser's saved snapshots, listing ids, and matched scan data. Account settings, ignore rules, prices, manuals, and overrides stay in place.
-- Settings also has Ignore listings. Add a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, item level, and gem level. Gem Level covers engraved gems and uncut gems, using the level in names such as Uncut Skill Gem (Level 19). Ignored listings are left out of scans and snapshots. Update drops stored listings that match the current filters before it fetches listing ids, and it does not recheck those purged ids. During discovery those ignored ids still count as found, then they are dropped before the cache is written.
-- poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. PoE 2 economy data on poe.ninja updates about hourly, so the automatic refresh waits at least an hour between downloads and fetches categories one at a time.
+- Settings has Clear cache, which removes this browser's saved snapshots, listing ids, and matched scan data. Account settings, ignore rules, pricing frequency, prices, manuals, and overrides stay in place.
+- Settings has Pricing update frequency, in hours. The default is 6. Save settings after changing it. The automatic poe.ninja refresh waits that long between downloads.
+- Settings also has Ignore listings. A new browser starts with default rules for Waystones, Skill Gems at gem level 19 or lower, Support Gems, non-unique Tablets, Ultimatum Keys, and Baryas. Add or remove a rule with a trade-site category, including Any, then optional filters such as rarity, name, base type, level, item level, and gem level. Saved changes stay in this browser and are not replaced by the defaults. Gem Level covers engraved gems and uncut gems, using the level in names such as Uncut Skill Gem (Level 19). Ignored listings are left out of scans and snapshots. Update drops stored listings that match the current filters before it fetches listing ids, and it does not recheck those purged ids. During discovery those ignored ids still count as found, then they are dropped before the cache is written.
+- poe.ninja asks clients to cache economy data and identify themselves. This app caches prices and sends a descriptive User-Agent. The automatic refresh waits for the saved pricing frequency, defaulting to 6 hours, and fetches categories one at a time.

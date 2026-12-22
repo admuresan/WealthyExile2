@@ -303,6 +303,11 @@
         <h2>{{ content.nav_settings }}</h2>
         <p>{{ content.settings_help }}</p>
         <p class="muted">{{ content.last_prices }}: <b id="prices-time">{{ content.never }}</b></p>
+        <label class="settings-frequency">
+          <span>{{ content.price_refresh_hours_label }}</span>
+          <input id="price-refresh-hours" type="number" min="1" max="168" step="1" value="6">
+        </label>
+        <p class="muted">{{ content.price_refresh_hours_help }}</p>
         <div class="settings-actions">
           <button id="save-settings" class="btn btn-primary">{{ content.save_settings }}</button>
           <button id="clear-cache" class="btn btn-danger">{{ content.clear_cache }}</button>

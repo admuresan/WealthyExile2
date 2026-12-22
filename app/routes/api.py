@@ -66,7 +66,7 @@ def content():
 
 @bp.route('/state', methods=['GET', 'POST'])
 def state():
-    settings = store.load_settings()
+    settings = store.persist_missing_setting_defaults() if request.method == 'POST' else store.load_settings()
     listings = store.load_listings()
     prices = store.load_prices()
     matched = _maybe_rematch() if request.method == 'POST' else store.load_matched()
@@ -137,7 +137,10 @@ def save_settings():
     league = (payload.get('league') or '').strip()
     if not account:
         return _error('Account name is required')
-    settings = store.save_settings(account, league)
+    try:
+        settings = store.save_settings(account, league, payload.get('price_refresh_hours'))
+    except ValueError as exc:
+        return _error(exc)
     return jsonify({'ok': True, 'settings': settings, 'ignore_filters': filter_catalog()})
 
 

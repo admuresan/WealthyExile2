@@ -1,5 +1,6 @@
 # Read ARCHITECTURE.md before making changes.
 """JSON persistence for shared market data and per-browser user cache."""
+import copy
 import json
 import threading
 from datetime import datetime, timezone
@@ -17,6 +18,19 @@ USER_FILES = {
     'price_overrides.json',
 }
 
+DEFAULT_IGNORE_RULES = [
+    {'id': 'ign-default-waystone', 'category': 'map.waystone', 'filters': {}},
+    {'id': 'ign-default-skill-gem', 'category': 'gem.activegem', 'filters': {'gem_level': {'max': 19}}},
+    {'id': 'ign-default-support-gem', 'category': 'gem.supportgem', 'filters': {}},
+    {'id': 'ign-default-tablet', 'category': 'map.tablet', 'filters': {'rarity': 'nonunique'}},
+    {'id': 'ign-default-ultimatum', 'category': 'map.ultimatum', 'filters': {}},
+    {'id': 'ign-default-barya', 'category': 'map.barya', 'filters': {}},
+]
+
+DEFAULT_PRICE_REFRESH_HOURS = 6
+PRICE_REFRESH_HOURS_MIN = 1
+PRICE_REFRESH_HOURS_MAX = 168
+
 DEFAULT_SETTINGS = {
     'account': '',
     'league': '',
@@ -25,7 +39,8 @@ DEFAULT_SETTINGS = {
     'chart_height': None,
     'rate_width': None,
     'rate_height': None,
-    'ignore_rules': [],
+    'ignore_rules': DEFAULT_IGNORE_RULES,
+    'price_refresh_hours': DEFAULT_PRICE_REFRESH_HOURS,
 }
 
 DISPLAY_CURRENCIES = ('appropriate', 'divine', 'chaos', 'exalted')
@@ -50,6 +65,7 @@ CACHE_FILES = (
     'trade_filters.json',
     'rate_limit.json',
     'poedb.json',
+    'price_refresh.json',
 )
 
 
@@ -109,7 +125,7 @@ def export_workspace():
     """Return the browser cache for the current thread."""
     workspace = getattr(_LOCAL, 'workspace', None) or {}
     return {
-        'settings': load_settings() if workspace else dict(DEFAULT_SETTINGS),
+        'settings': load_settings() if workspace else default_settings(),
         'listings': workspace.get('listings.json') or {'scanned_at': None, 'tabs': [], 'items': []},
         'matched': workspace.get('matched.json') or {
             'matched_at': None, 'priced': [], 'unpriced': [], 'tabs': [], 'totals': {},
@@ -176,9 +192,33 @@ def _chart_dim(value, minimum, maximum):
     return number
 
 
+def default_ignore_rules():
+    """Return a copy of the ignore rules given to a new browser."""
+    return copy.deepcopy(DEFAULT_IGNORE_RULES)
+
+
+def default_settings():
+    """Return a copy of the settings used when this browser has none saved."""
+    data = dict(DEFAULT_SETTINGS)
+    data['ignore_rules'] = default_ignore_rules()
+    data['price_refresh_hours'] = DEFAULT_PRICE_REFRESH_HOURS
+    return data
+
+
+def parse_price_refresh_hours(value, fallback=DEFAULT_PRICE_REFRESH_HOURS):
+    """Return a whole hour count inside the allowed range, or the fallback."""
+    try:
+        hours = int(round(float(value)))
+    except (TypeError, ValueError):
+        return fallback
+    if hours < PRICE_REFRESH_HOURS_MIN or hours > PRICE_REFRESH_HOURS_MAX:
+        return fallback
+    return hours
+
+
 def load_settings():
     data = read_json('settings.json', {})
-    merged = dict(DEFAULT_SETTINGS)
+    merged = default_settings()
     if isinstance(data, dict):
         merged['account'] = str(data.get('account') or '').strip()
         merged['league'] = str(data.get('league') or '').strip()
@@ -190,12 +230,31 @@ def load_settings():
         merged['chart_height'] = _chart_dim(data.get('chart_height'), CHART_HEIGHT_MIN, CHART_HEIGHT_MAX)
         merged['rate_width'] = _chart_dim(data.get('rate_width'), RATE_WIDTH_MIN, RATE_WIDTH_MAX)
         merged['rate_height'] = _chart_dim(data.get('rate_height'), RATE_HEIGHT_MIN, RATE_HEIGHT_MAX)
-        merged['ignore_rules'] = data.get('ignore_rules') if isinstance(data.get('ignore_rules'), list) else []
+        if isinstance(data.get('ignore_rules'), list):
+            merged['ignore_rules'] = data.get('ignore_rules')
+        if 'price_refresh_hours' in data:
+            merged['price_refresh_hours'] = parse_price_refresh_hours(data.get('price_refresh_hours'))
     return merged
 
 
-def save_settings(account, league):
+def persist_missing_setting_defaults():
+    """Write default ignore rules and pricing frequency when this browser has not saved them yet."""
+    raw = read_json('settings.json', {})
+    settings = load_settings()
+    missing_rules = not isinstance(raw, dict) or not isinstance(raw.get('ignore_rules'), list)
+    missing_hours = not isinstance(raw, dict) or 'price_refresh_hours' not in raw
+    if missing_rules or missing_hours:
+        write_json('settings.json', settings)
+    return settings
+
+
+def save_settings(account, league, price_refresh_hours=None):
     current = load_settings()
+    hours = current.get('price_refresh_hours') or DEFAULT_PRICE_REFRESH_HOURS
+    if price_refresh_hours is not None:
+        hours = parse_price_refresh_hours(price_refresh_hours, fallback=None)
+        if hours is None:
+            raise ValueError('Pricing update frequency must be a whole number of hours from 1 to 168')
     data = {
         'account': (account or '').strip(),
         'league': (league or '').strip(),
@@ -204,10 +263,29 @@ def save_settings(account, league):
         'chart_height': current.get('chart_height'),
         'rate_width': current.get('rate_width'),
         'rate_height': current.get('rate_height'),
-        'ignore_rules': current.get('ignore_rules') or [],
+        'ignore_rules': current.get('ignore_rules') if isinstance(current.get('ignore_rules'), list) else default_ignore_rules(),
+        'price_refresh_hours': hours,
     }
     write_json('settings.json', data)
+    save_shared_price_refresh_hours(hours)
     return data
+
+
+def load_shared_price_refresh_hours():
+    """Return the shared automatic price refresh interval in hours."""
+    data = read_json('price_refresh.json', {})
+    if isinstance(data, dict) and 'hours' in data:
+        return parse_price_refresh_hours(data.get('hours'))
+    return DEFAULT_PRICE_REFRESH_HOURS
+
+
+def save_shared_price_refresh_hours(hours):
+    """Remember the automatic price refresh interval for the background loop."""
+    parsed = parse_price_refresh_hours(hours, fallback=None)
+    if parsed is None:
+        raise ValueError('Pricing update frequency must be a whole number of hours from 1 to 168')
+    write_json('price_refresh.json', {'hours': parsed})
+    return parsed
 
 
 def save_display_currency(currency):
@@ -218,6 +296,18 @@ def save_display_currency(currency):
         raise ValueError('Currency must be appropriate, divine, chaos, or exalted')
     current['display_currency'] = choice
     write_json('settings.json', current)
+    return current
+
+
+def save_price_refresh_hours(hours):
+    """Remember how often this browser wants shared prices refreshed."""
+    current = load_settings()
+    parsed = parse_price_refresh_hours(hours, fallback=None)
+    if parsed is None:
+        raise ValueError('Pricing update frequency must be a whole number of hours from 1 to 168')
+    current['price_refresh_hours'] = parsed
+    write_json('settings.json', current)
+    save_shared_price_refresh_hours(parsed)
     return current
 
 

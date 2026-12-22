@@ -14,7 +14,7 @@ from app.services.http_client import (
 )
 from app.services.listings import scan_account, update_window
 from app.services.matcher import catalog_rows, match_current
-from app.services.prices import refresh_prices
+from app.services.prices import auto_refresh_seconds, prices_are_fresh, refresh_prices
 from app.services.snapshots import list_snapshots, record_snapshot, wealth_series
 
 _LOCK = threading.Lock()
@@ -228,8 +228,9 @@ def _run_scan(mode, account, league, match_after, refresh_if_needed, cache):
             else:
                 merge_existing = True
         if refresh_if_needed:
-            prices = store.load_prices()
-            if prices.get('league') != league or not prices.get('entries'):
+            settings = store.load_settings()
+            max_age = auto_refresh_seconds(settings.get('price_refresh_hours'))
+            if not prices_are_fresh(league, max_age):
                 refresh_prices(league)
         payload = scan_account(
             account,

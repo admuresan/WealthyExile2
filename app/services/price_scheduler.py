@@ -1,5 +1,5 @@
 # Read ARCHITECTURE.md before making changes.
-"""Refresh poe.ninja prices about once an hour while the app is running."""
+"""Refresh poe.ninja prices on the saved interval while the app is running."""
 import os
 import threading
 import time
@@ -24,7 +24,7 @@ _STATE = {
 
 
 def start_price_scheduler():
-    """Start the hourly refresh loop once in the serving process."""
+    """Start the automatic refresh loop once in the serving process."""
     global _STARTED
     if not _should_start():
         return
@@ -46,7 +46,7 @@ def scheduler_status():
 
 
 def maybe_auto_refresh():
-    """Refresh prices when a league is saved and the last download is at least an hour old."""
+    """Refresh prices when a league is saved and the last download is older than the saved interval."""
     prices = store.load_prices()
     league = (prices.get('league') or '').strip()
     if not league:

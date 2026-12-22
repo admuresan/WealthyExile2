@@ -359,6 +359,8 @@ footer { padding: 8px 18px 24px; color: var(--muted); font-size: 12px; }
 }
 .chart-range-handle:focus { outline: 1px solid #f0d9a0; }
 .settings-panel { max-width: 860px; }
+.settings-frequency { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; max-width: 280px; margin: 12px 0 8px; }
+.settings-frequency input { min-width: 0; width: 120px; }
 .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .ignore-panel { margin-top: 22px; padding-top: 16px; border-top: 1px solid #333; }
 .ignore-panel h3 { margin: 0 0 8px; font-size: 16px; }

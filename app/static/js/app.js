@@ -433,7 +433,13 @@
   }
 
   function currentSettings() {
-    return { account: $('account').value.trim(), league: $('league').value };
+    const hoursField = $('price-refresh-hours');
+    const hours = hoursField ? Number(hoursField.value) : 6;
+    return {
+      account: $('account').value.trim(),
+      league: $('league').value,
+      price_refresh_hours: Number.isFinite(hours) ? hours : 6,
+    };
   }
 
   function fillLeagues(leagues, selected) {
@@ -462,7 +468,10 @@
       if ($('display-currency')) $('display-currency').value = state.displayCurrency;
       applyChartSize(payload.settings);
       applyRateSize(payload.settings);
-      state.ignoreRules = payload.settings.ignore_rules || [];
+      state.ignoreRules = Array.isArray(payload.settings.ignore_rules) ? payload.settings.ignore_rules : [];
+      if ($('price-refresh-hours')) {
+        $('price-refresh-hours').value = payload.settings.price_refresh_hours || 6;
+      }
     }
     if (payload.ignore_filters) state.ignoreFilters = payload.ignore_filters;
     if (payload.matched) {
@@ -1478,7 +1487,10 @@
         body: JSON.stringify(currentSettings()),
       });
       $('account-chip').textContent = data.settings.account;
-      if (data.settings) state.ignoreRules = data.settings.ignore_rules || state.ignoreRules;
+      if (data.settings) {
+        state.ignoreRules = Array.isArray(data.settings.ignore_rules) ? data.settings.ignore_rules : state.ignoreRules;
+        if ($('price-refresh-hours')) $('price-refresh-hours').value = data.settings.price_refresh_hours || 6;
+      }
       if (data.ignore_filters) state.ignoreFilters = data.ignore_filters;
       renderIgnoreSettings();
       setStatus(content.status_idle || 'Ready', false);

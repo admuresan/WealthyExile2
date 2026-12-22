@@ -12,7 +12,7 @@ NINJA_LEAGUES = 'https://poe.ninja/poe2/api/economy/leagues'
 EXCHANGE_URL = 'https://poe.ninja/poe2/api/economy/exchange/current/overview'
 STASH_URL = 'https://poe.ninja/poe2/api/economy/stash/current/item/overview'
 REQUEST_GAP = 0.25
-AUTO_REFRESH_SECONDS = 3600
+AUTO_REFRESH_SECONDS = store.DEFAULT_PRICE_REFRESH_HOURS * 3600
 _REFRESH_LOCK = threading.Lock()
 
 EXCHANGE_TYPES = [
@@ -35,12 +35,22 @@ def list_leagues():
     return []
 
 
-def prices_are_fresh(league, max_age_seconds=AUTO_REFRESH_SECONDS):
+def auto_refresh_seconds(hours=None):
+    """Return the automatic price refresh interval in seconds."""
+    if hours is None:
+        hours = store.load_shared_price_refresh_hours()
+    parsed = store.parse_price_refresh_hours(hours)
+    return parsed * 3600
+
+
+def prices_are_fresh(league, max_age_seconds=None):
     """Return True when cached prices already cover this league and are recent."""
     league = (league or '').strip()
     prices = store.load_prices()
     if not league or prices.get('league') != league or not prices.get('entries'):
         return False
+    if max_age_seconds is None:
+        max_age_seconds = auto_refresh_seconds()
     age = price_age_seconds(prices.get('refreshed_at'))
     return age is not None and age < max_age_seconds
 
