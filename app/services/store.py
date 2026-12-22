@@ -25,6 +25,7 @@ DEFAULT_SETTINGS = {
     'chart_height': None,
     'rate_width': None,
     'rate_height': None,
+    'ignore_rules': [],
 }
 
 DISPLAY_CURRENCIES = ('appropriate', 'divine', 'chaos', 'exalted')
@@ -188,6 +189,7 @@ def load_settings():
         merged['chart_height'] = _chart_dim(data.get('chart_height'), CHART_HEIGHT_MIN, CHART_HEIGHT_MAX)
         merged['rate_width'] = _chart_dim(data.get('rate_width'), RATE_WIDTH_MIN, RATE_WIDTH_MAX)
         merged['rate_height'] = _chart_dim(data.get('rate_height'), RATE_HEIGHT_MIN, RATE_HEIGHT_MAX)
+        merged['ignore_rules'] = data.get('ignore_rules') if isinstance(data.get('ignore_rules'), list) else []
     return merged
 
 
@@ -201,6 +203,7 @@ def save_settings(account, league):
         'chart_height': current.get('chart_height'),
         'rate_width': current.get('rate_width'),
         'rate_height': current.get('rate_height'),
+        'ignore_rules': current.get('ignore_rules') or [],
     }
     write_json('settings.json', data)
     return data
@@ -239,6 +242,15 @@ def save_rate_size(width, height):
         raise ValueError('Rates size must be a width of 280-900 and a height of 200-700')
     current['rate_width'] = rate_width
     current['rate_height'] = rate_height
+    write_json('settings.json', current)
+    return current
+
+
+def save_ignore_rules(rules):
+    """Remember which listing types this browser ignores."""
+    from app.services.ignore import normalize_rules
+    current = load_settings()
+    current['ignore_rules'] = normalize_rules(rules)
     write_json('settings.json', current)
     return current
 

@@ -308,6 +308,27 @@
           <button id="clear-cache" class="btn btn-danger">{{ content.clear_cache }}</button>
         </div>
         <p class="muted">{{ content.clear_cache_help }}</p>
+        <div class="ignore-panel" id="ignore-panel">
+          <h3>{{ content.ignore_title }}</h3>
+          <p class="muted">{{ content.ignore_help }}</p>
+          <ul id="ignore-rule-list" class="ignore-rule-list"></ul>
+          <p id="ignore-empty" class="muted">{{ content.ignore_empty }}</p>
+          <div class="ignore-builder">
+            <label>
+              <span>{{ content.ignore_category }}</span>
+              <select id="ignore-category"></select>
+            </label>
+            <div id="ignore-filter-rows" class="ignore-filter-rows"></div>
+            <div class="ignore-builder-actions">
+              <label>
+                <span>{{ content.ignore_add_filter }}</span>
+                <select id="ignore-filter-pick"></select>
+              </label>
+              <button type="button" id="ignore-add-filter" class="btn">{{ content.ignore_add_filter }}</button>
+              <button type="button" id="ignore-add-rule" class="btn btn-primary">{{ content.ignore_add_rule }}</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </main>

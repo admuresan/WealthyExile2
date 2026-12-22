@@ -26,6 +26,9 @@
     rates: {},
     pricesRefreshedAt: null,
     cache: null,
+    ignoreRules: [],
+    ignoreFilters: { categories: [], filters: [] },
+    ignoreDraftFilters: [],
     sort: {
       stash: { key: 'total_divine', dir: 'desc' },
       unpriced: { key: 'display_name', dir: 'asc' },
@@ -37,7 +40,7 @@
 
   function setStatus(text, working) {
     $('status').textContent = text;
-    document.querySelectorAll('.toolbar .btn, #save-settings, #clear-cache').forEach((btn) => {
+    document.querySelectorAll('.toolbar .btn, #save-settings, #clear-cache, #ignore-add-rule, #ignore-add-filter').forEach((btn) => {
       if (btn.id === 'scan-stop' || btn.id === 'scan-error-detail') return;
       btn.disabled = !!working;
     });
@@ -448,13 +451,16 @@
   function applyState(payload) {
     if (payload.settings) {
       $('account').value = payload.settings.account || '';
-      fillLeagues(payload.leagues || [], payload.settings.league);
+      if (payload.leagues) fillLeagues(payload.leagues, payload.settings.league);
+      else if (payload.settings.league) $('league').value = payload.settings.league;
       $('account-chip').textContent = payload.settings.account || '';
       state.displayCurrency = payload.settings.display_currency || 'appropriate';
       if ($('display-currency')) $('display-currency').value = state.displayCurrency;
       applyChartSize(payload.settings);
       applyRateSize(payload.settings);
+      state.ignoreRules = payload.settings.ignore_rules || [];
     }
+    if (payload.ignore_filters) state.ignoreFilters = payload.ignore_filters;
     if (payload.matched) {
       state.matched = payload.matched;
       if (payload.matched.rates) state.rates = payload.matched.rates;
@@ -535,6 +541,7 @@
     renderPriceSubtabs();
     renderPrices();
     renderUnpriced();
+    renderIgnoreSettings();
     renderSnapshotLists();
     window.drawWealthChart($('wealth-chart'), state.wealth);
     if (window.refreshTutorial) window.refreshTutorial();
@@ -1300,6 +1307,9 @@
         body: JSON.stringify(currentSettings()),
       });
       $('account-chip').textContent = data.settings.account;
+      if (data.settings) state.ignoreRules = data.settings.ignore_rules || state.ignoreRules;
+      if (data.ignore_filters) state.ignoreFilters = data.ignore_filters;
+      renderIgnoreSettings();
       setStatus(content.status_idle || 'Ready', false);
     } catch (err) {
       setStatus(err.message, false);
@@ -1326,6 +1336,38 @@
       setStatus(err.message, false);
     }
   });
+  $('ignore-add-filter').addEventListener('click', () => {
+    const pick = $('ignore-filter-pick');
+    const filterId = pick && pick.value;
+    if (!filterId) return;
+    if (state.ignoreDraftFilters.some((row) => row.id === filterId)) return;
+    state.ignoreDraftFilters.push({ id: filterId, value: defaultIgnoreFilterValue(filterId) });
+    renderIgnoreDraft();
+  });
+  $('ignore-add-rule').addEventListener('click', async () => {
+    const rule = currentIgnoreDraft();
+    if (!rule) {
+      setStatus(content.ignore_rule_needed || 'Choose a category or add a filter.', false);
+      return;
+    }
+    const next = (state.ignoreRules || []).concat([rule]);
+    await saveIgnoreRules(next);
+  });
+  $('ignore-rule-list').addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-ignore-remove]');
+    if (!btn) return;
+    const next = (state.ignoreRules || []).filter((rule) => rule.id !== btn.getAttribute('data-ignore-remove'));
+    await saveIgnoreRules(next);
+  });
+  $('ignore-filter-rows').addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-ignore-filter-remove]');
+    if (!btn) return;
+    const filterId = btn.getAttribute('data-ignore-filter-remove');
+    state.ignoreDraftFilters = state.ignoreDraftFilters.filter((row) => row.id !== filterId);
+    renderIgnoreDraft();
+  });
+  $('ignore-filter-rows').addEventListener('input', readIgnoreDraftInputs);
+  $('ignore-filter-rows').addEventListener('change', readIgnoreDraftInputs);
   $('stash-filter').addEventListener('input', renderStash);
   ['min-unit-price', 'min-unit-currency', 'min-total-price', 'min-total-currency'].forEach((id) => {
     $(id).addEventListener('input', renderStash);
@@ -1465,6 +1507,157 @@
     renderSnapshotLists();
     refreshOpenPagePrices();
   }, 30000);
+  function renderIgnoreSettings() {
+    const catalog = state.ignoreFilters || { categories: [], filters: [] };
+    const category = $('ignore-category');
+    const pick = $('ignore-filter-pick');
+    if (category && (!category.dataset.ready || !category.options.length)) {
+      category.innerHTML = '';
+      (catalog.categories || []).forEach((row) => {
+        const option = document.createElement('option');
+        option.value = row.id || 'any';
+        option.textContent = row.text || row.id;
+        category.appendChild(option);
+      });
+      category.dataset.ready = '1';
+    }
+    if (pick && (!pick.dataset.ready || !pick.options.length)) {
+      pick.innerHTML = '';
+      (catalog.filters || []).forEach((row) => {
+        const option = document.createElement('option');
+        option.value = row.id;
+        option.textContent = row.label || row.id;
+        pick.appendChild(option);
+      });
+      pick.dataset.ready = '1';
+    }
+    const list = $('ignore-rule-list');
+    const empty = $('ignore-empty');
+    if (list) {
+      list.innerHTML = '';
+      (state.ignoreRules || []).forEach((rule) => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span>${escapeHtml(ignoreRuleSummary(rule))}</span><button type="button" class="btn" data-ignore-remove="${escapeHtml(rule.id)}">${escapeHtml(content.ignore_remove || 'Remove')}</button>`;
+        list.appendChild(li);
+      });
+    }
+    if (empty) empty.classList.toggle('hidden', (state.ignoreRules || []).length > 0);
+    renderIgnoreDraft();
+  }
+
+  function renderIgnoreDraft() {
+    const rows = $('ignore-filter-rows');
+    if (!rows) return;
+    rows.innerHTML = '';
+    (state.ignoreDraftFilters || []).forEach((draft) => {
+      const spec = ignoreFilterSpec(draft.id);
+      if (!spec) return;
+      const row = document.createElement('div');
+      row.className = 'ignore-filter-row';
+      row.innerHTML = `<label><span>${escapeHtml(spec.label || spec.id)}</span>${ignoreFilterInput(spec, draft)}</label><button type="button" class="btn" data-ignore-filter-remove="${escapeHtml(spec.id)}">${escapeHtml(content.ignore_remove || 'Remove')}</button>`;
+      rows.appendChild(row);
+    });
+  }
+
+  function ignoreFilterSpec(filterId) {
+    return ((state.ignoreFilters || {}).filters || []).find((row) => row.id === filterId);
+  }
+
+  function defaultIgnoreFilterValue(filterId) {
+    const spec = ignoreFilterSpec(filterId) || {};
+    if (spec.kind === 'minmax') return { min: '', max: '' };
+    if (spec.kind === 'option') return ((spec.options || [])[0] || {}).id || '';
+    return '';
+  }
+
+  function ignoreFilterInput(spec, draft) {
+    if (spec.kind === 'minmax') {
+      const value = draft.value || {};
+      return `<div class="ignore-minmax"><input data-ignore-filter="${escapeHtml(spec.id)}" data-bound="min" type="number" step="0.1" placeholder="${escapeHtml(content.ignore_min || 'Min')}" value="${escapeHtml(value.min ?? '')}"><input data-ignore-filter="${escapeHtml(spec.id)}" data-bound="max" type="number" step="0.1" placeholder="${escapeHtml(content.ignore_max || 'Max')}" value="${escapeHtml(value.max ?? '')}"></div>`;
+    }
+    if (spec.kind === 'option') {
+      const options = (spec.options || []).map((option) => `<option value="${escapeHtml(option.id)}"${option.id === draft.value ? ' selected' : ''}>${escapeHtml(option.text || option.id)}</option>`).join('');
+      return `<select data-ignore-filter="${escapeHtml(spec.id)}">${options}</select>`;
+    }
+    return `<input data-ignore-filter="${escapeHtml(spec.id)}" type="text" value="${escapeHtml(draft.value || '')}">`;
+  }
+
+  function readIgnoreDraftInputs() {
+    const rows = $('ignore-filter-rows');
+    if (!rows) return;
+    state.ignoreDraftFilters.forEach((draft) => {
+      const spec = ignoreFilterSpec(draft.id) || {};
+      if (spec.kind === 'minmax') {
+        const min = rows.querySelector(`[data-ignore-filter="${draft.id}"][data-bound="min"]`);
+        const max = rows.querySelector(`[data-ignore-filter="${draft.id}"][data-bound="max"]`);
+        draft.value = { min: min ? min.value : '', max: max ? max.value : '' };
+      } else {
+        const input = rows.querySelector(`[data-ignore-filter="${draft.id}"]`);
+        draft.value = input ? input.value : '';
+      }
+    });
+  }
+
+  function currentIgnoreDraft() {
+    readIgnoreDraftInputs();
+    const category = ($('ignore-category') && $('ignore-category').value) || 'any';
+    const filters = {};
+    (state.ignoreDraftFilters || []).forEach((draft) => {
+      const spec = ignoreFilterSpec(draft.id) || {};
+      if (spec.kind === 'minmax') {
+        const value = {};
+        if (draft.value && draft.value.min !== '') value.min = Number(draft.value.min);
+        if (draft.value && draft.value.max !== '') value.max = Number(draft.value.max);
+        if (value.min != null || value.max != null) filters[draft.id] = value;
+      } else if (String(draft.value || '').trim()) {
+        filters[draft.id] = String(draft.value).trim();
+      }
+    });
+    if (category === 'any' && !Object.keys(filters).length) return null;
+    return {
+      id: 'ign-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+      category,
+      filters,
+    };
+  }
+
+  function ignoreRuleSummary(rule) {
+    const catalog = state.ignoreFilters || {};
+    const category = ((catalog.categories || []).find((row) => row.id === (rule.category || 'any')) || {}).text || rule.category || 'Any';
+    const parts = [category];
+    Object.keys(rule.filters || {}).forEach((key) => {
+      const spec = ignoreFilterSpec(key) || { label: key };
+      const value = rule.filters[key];
+      let text = value;
+      if (value && typeof value === 'object') {
+        if (value.min != null && value.max != null) text = `${value.min}-${value.max}`;
+        else if (value.min != null) text = `${value.min}+`;
+        else text = `up to ${value.max}`;
+      } else if (spec.options) {
+        const option = spec.options.find((row) => row.id === value);
+        if (option) text = option.text;
+      }
+      parts.push(`${spec.label || key}: ${text}`);
+    });
+    return parts.join(' · ');
+  }
+
+  async function saveIgnoreRules(rules) {
+    try {
+      setStatus(content.ignore_title || 'Ignore listings', true);
+      const data = await api('/api/ignore-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ignore_rules: rules }),
+      });
+      state.ignoreDraftFilters = [];
+      applyState(data);
+      setStatus(content.status_idle || 'Ready', false);
+    } catch (err) {
+      setStatus(err.message, false);
+    }
+  }
+
   async function boot() {
     try {
       state.cache = await loadBrowserCache();

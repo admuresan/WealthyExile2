@@ -12,6 +12,7 @@ from app.services.http_client import (
     trade_hold_remaining,
 )
 from app.services import store
+from app.services.ignore import item_ignored, load_rules, search_categories, strip_ignored_items
 
 TRADE_SEARCH = 'https://www.pathofexile.com/api/trade2/search/poe2/'
 TRADE_FETCH = 'https://www.pathofexile.com/api/trade2/fetch/'
@@ -37,22 +38,32 @@ class ScanProgress:
 
     def __init__(self, on_progress=None):
         self.on_progress = on_progress
-        self.buckets = {
-            'priced': {'total': None, 'ids': {}},
-            'unpriced': {'total': None, 'ids': {}},
-        }
+        self.buckets = {}
+        self.expected_buckets = 0
         self.phase = 'search'
         self.fetched = 0
         self.fetch_total = 0
         self.recheck_remaining = 0
 
+    def bucket(self, name):
+        if name not in self.buckets:
+            self.buckets[name] = {'total': None, 'ids': {}}
+        return self.buckets[name]
+
     def found(self):
-        return len(self.buckets['priced']['ids']) + len(self.buckets['unpriced']['ids'])
+        ids = set()
+        for bucket in self.buckets.values():
+            ids.update(bucket['ids'])
+        return len(ids)
 
     def exist(self):
-        totals = [bucket['total'] for bucket in self.buckets.values() if bucket['total'] is not None]
-        if len(totals) < 2:
+        if not self.buckets or (self.expected_buckets and len(self.buckets) < self.expected_buckets):
             return None
+        totals = []
+        for bucket in self.buckets.values():
+            if bucket['total'] is None:
+                return None
+            totals.append(bucket['total'])
         return sum(totals)
 
     def snapshot(self):
@@ -124,12 +135,15 @@ def scan_account(account, league, on_progress=None, on_update=None, indexed=None
         raise ValueError('League is required')
 
     previous = store.load_listings()
+    rules = load_rules()
+    kept_previous, _removed = strip_ignored_items(previous.get('items') or [], rules)
     session = {
         'account': account,
         'league': league,
         'indexed': indexed,
         'merge_existing': merge_existing,
-        'baseline': list(previous.get('items') or []) if merge_existing else [],
+        'baseline': list(kept_previous) if merge_existing else [],
+        'ignore_rules': rules,
         'previous_scanned_at': previous.get('scanned_at'),
         'items': {},
         'fetched_ids': set(),
@@ -144,6 +158,12 @@ def scan_account(account, league, on_progress=None, on_update=None, indexed=None
             item_id = item.get('id')
             if item_id:
                 session['items'][item_id] = item
+    elif previous.get('items'):
+        kept, removed = strip_ignored_items(previous.get('items') or [], rules)
+        if removed:
+            previous['items'] = kept
+            previous['item_count'] = len(kept)
+            store.save_listings(previous)
 
     progress = ScanProgress(on_progress)
     progress.emit()
@@ -207,17 +227,28 @@ def _collect_ids(account, league, progress, session, indexed=None):
     extra_base = {}
     if indexed:
         extra_base['indexed'] = indexed
-    priced = dict(extra_base, sale_type='priced')
-    unpriced = dict(extra_base, sale_type='unpriced')
-    _search_bucket(account, league, priced, progress, session, 'priced')
-    _search_bucket(account, league, unpriced, progress, session, 'unpriced')
-    _draw_bucket(account, league, priced, progress, session, 'priced')
-    _draw_bucket(account, league, unpriced, progress, session, 'unpriced')
+    categories = search_categories(session.get('ignore_rules'))
+    jobs = []
+    for category in categories:
+        extra = dict(extra_base)
+        if category:
+            extra['category'] = category
+        priced = dict(extra, sale_type='priced')
+        unpriced = dict(extra, sale_type='unpriced')
+        suffix = category or 'any'
+        jobs.append((priced, f'priced:{suffix}'))
+        jobs.append((unpriced, f'unpriced:{suffix}'))
+    progress.expected_buckets = len(jobs)
+    for extra, name in jobs:
+        progress.bucket(name)
+        _search_bucket(account, league, extra, progress, session, name)
+    for extra, name in jobs:
+        _draw_bucket(account, league, extra, progress, session, name)
 
 
 def _search_bucket(account, league, extra, progress, session, name):
     """Run one search, fetch newly discovered ids, and publish the visible listings."""
-    bucket = progress.buckets[name]
+    bucket = progress.bucket(name)
     data = _search(account, league, extra)
     query_id = data.get('id')
     if query_id:
@@ -248,7 +279,7 @@ def _bucket_complete(bucket):
 
 def _draw_bucket(account, league, extra, progress, session, name):
     """Repeat the same search until every listing in the bucket has been seen."""
-    bucket = progress.buckets[name]
+    bucket = progress.bucket(name)
     empty_streak = 0
     while not _bucket_complete(bucket):
         gained = _search_bucket(account, league, extra, progress, session, name)
@@ -277,6 +308,8 @@ def _search(account, league, extra):
         trade_filters['indexed'] = {'option': extra['indexed']}
 
     filters = {'trade_filters': {'filters': trade_filters}}
+    if extra.get('category'):
+        filters['type_filters'] = {'filters': {'category': {'option': extra['category']}}}
     body = {
         'query': {
             'status': {'option': 'any'},
@@ -300,6 +333,8 @@ def _fetch_discovered(ids, query_id, progress, session):
         for index, item_id in enumerate(chunk):
             row = rows[index] if index < len(rows) else None
             item = _live_listing(row)
+            if item and item_ignored(item, session.get('ignore_rules')):
+                item = None
             if item:
                 live_id = item.get('id') or item_id
                 session['items'][live_id] = item
@@ -335,6 +370,8 @@ def _recheck_unseen(progress, session):
         found = _fetch_listing_batch(chunk, query_id)
         for item_id in chunk:
             item = found.get(item_id)
+            if item and item_ignored(item, session.get('ignore_rules')):
+                item = None
             if item:
                 session['items'][item_id] = item
             elif item_id in session['items']:
@@ -370,7 +407,8 @@ def _live_listing(row):
 
 def _publish_listings(session, complete=False):
     """Save the listings discovered so far and notify the UI."""
-    items = list(session['items'].values())
+    items, _removed = strip_ignored_items(session['items'].values(), session.get('ignore_rules'))
+    session['items'] = {item.get('id'): item for item in items if item.get('id')}
     items.sort(key=lambda row: (row.get('tab') or '', row.get('display_name') or ''))
     tabs = _tab_summary(items)
     payload = {
@@ -435,6 +473,7 @@ def _normalize_item(row):
     listed_currency = price.get('currency')
     listed_type = price.get('type')
     note = item.get('note') or ''
+    extras = _item_filter_fields(item)
     if listed_amount in (None, '') or not listed_currency:
         parsed = _price_from_note(note)
         if parsed:
@@ -464,7 +503,77 @@ def _normalize_item(row):
         'indexed': listing.get('indexed'),
         'frame_type': item.get('frameType'),
         'corrupted': bool(item.get('corrupted')),
+        'category': extras.get('category') or '',
+        'quality': extras.get('quality'),
+        'gem_level': extras.get('gem_level'),
+        'gem_sockets': extras.get('gem_sockets'),
+        'req_level': extras.get('req_level'),
+        'map_tier': extras.get('map_tier'),
+        'fractured': bool(item.get('fractured')),
+        'mirrored': bool(item.get('mirrored')),
+        'sanctified': bool(item.get('sanctified')),
+        'foil': bool(item.get('foilVariation') or item.get('foil')),
     }
+
+
+def _item_filter_fields(item):
+    """Read trade filter fields from a fetched item payload."""
+    extras = {
+        'category': _category_from_item(item),
+        'quality': None,
+        'gem_level': None,
+        'gem_sockets': None,
+        'req_level': None,
+        'map_tier': None,
+    }
+    sockets = item.get('gemSockets') or item.get('sockets') or []
+    if isinstance(sockets, list) and sockets:
+        extras['gem_sockets'] = len(sockets)
+    for prop in item.get('properties') or []:
+        name = str(prop.get('name') or '').lower()
+        values = prop.get('values') or []
+        text = ''
+        if values and values[0]:
+            text = str(values[0][0] or '')
+        number = _first_number(text)
+        if 'quality' in name and extras['quality'] is None:
+            extras['quality'] = number
+        elif name == 'level' and extras['gem_level'] is None:
+            extras['gem_level'] = number
+        elif 'waystone tier' in name or name == 'map tier':
+            extras['map_tier'] = number
+    for req in item.get('requirements') or []:
+        if str(req.get('name') or '').lower() == 'level':
+            values = req.get('values') or []
+            if values and values[0]:
+                extras['req_level'] = _first_number(values[0][0])
+    return extras
+
+
+def _category_from_item(item):
+    category = item.get('category')
+    if isinstance(category, dict):
+        for key, value in category.items():
+            if value:
+                return str(key)
+        return ''
+    return str(category or '').strip()
+
+
+def _first_number(value):
+    text = str(value or '')
+    digits = []
+    for char in text:
+        if char.isdigit() or (char == '.' and digits):
+            digits.append(char)
+        elif digits:
+            break
+    if not digits:
+        return None
+    try:
+        return float(''.join(digits))
+    except ValueError:
+        return None
 
 
 NOTE_PRICE = re.compile(

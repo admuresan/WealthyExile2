@@ -356,8 +356,26 @@ footer { padding: 8px 18px 24px; color: var(--muted); font-size: 12px; }
   cursor: ew-resize;
 }
 .chart-range-handle:focus { outline: 1px solid #f0d9a0; }
-.settings-panel { max-width: 720px; }
+.settings-panel { max-width: 860px; }
 .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.ignore-panel { margin-top: 22px; padding-top: 16px; border-top: 1px solid #333; }
+.ignore-panel h3 { margin: 0 0 8px; font-size: 16px; }
+.ignore-rule-list { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ignore-rule-list li {
+  display: flex; justify-content: space-between; gap: 10px; align-items: center;
+  background: #1a1a1a; border: 1px solid #333; border-radius: 6px; padding: 8px 10px;
+}
+.ignore-builder { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ignore-builder label, .ignore-filter-row { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.ignore-builder select, .ignore-builder input, .ignore-filter-row input, .ignore-filter-row select { min-width: 0; width: 100%; }
+.ignore-filter-rows { display: flex; flex-direction: column; gap: 8px; }
+.ignore-filter-row {
+  display: grid; grid-template-columns: minmax(120px, 180px) 1fr auto; gap: 8px; align-items: end;
+  background: #1a1a1a; border: 1px solid #333; border-radius: 6px; padding: 8px;
+}
+.ignore-minmax { display: flex; gap: 8px; }
+.ignore-builder-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.ignore-builder-actions label { min-width: 220px; flex: 1; }
 .tutorial-root { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
 .tutorial-shade {
   position: fixed; background: rgba(0, 0, 0, 0.62); pointer-events: auto;

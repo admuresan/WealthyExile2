@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from app.services import store
+from app.services.ignore import strip_ignored_items
 from app.services.listings import fill_listed_price
 from app.services.snapshots import record_snapshot
 
@@ -181,6 +182,11 @@ def match_current(snapshot=True, kind='listings'):
 
     priced = []
     unpriced = []
+    kept, removed = strip_ignored_items(listings.get('items') or [])
+    if removed:
+        listings['items'] = kept
+        listings['item_count'] = len(kept)
+        store.save_listings(listings)
     items = listings.get('items') or []
     for item in items:
         fill_listed_price(item)

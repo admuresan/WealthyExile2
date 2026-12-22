@@ -5,6 +5,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from app.content import CONTENT
 from app.services import store
 from app.services.http_client import HttpError
+from app.services.ignore import apply_ignore_to_listings, filter_catalog
 from app.services.listings import list_leagues as trade_leagues
 from app.services.matcher import catalog_rows, match_current, set_manual_price, set_price_override
 from app.services.scan_job import job_status, request_stop, reset_job, start_scan
@@ -90,6 +91,7 @@ def state():
         'wealth_series': wealth_series(),
         'manuals': store.load_manuals(),
         'overrides': store.load_overrides(),
+        'ignore_filters': filter_catalog(),
     })
 
 
@@ -135,7 +137,32 @@ def save_settings():
     if not account:
         return _error('Account name is required')
     settings = store.save_settings(account, league)
-    return jsonify({'ok': True, 'settings': settings})
+    return jsonify({'ok': True, 'settings': settings, 'ignore_filters': filter_catalog()})
+
+
+@bp.route('/ignore-filters')
+def ignore_filters():
+    return jsonify({'ok': True, 'ignore_filters': filter_catalog()})
+
+
+@bp.route('/ignore-rules', methods=['POST'])
+def save_ignore_rules():
+    payload = request.get_json(silent=True) or {}
+    try:
+        settings = store.save_ignore_rules(payload.get('ignore_rules'))
+        listings, removed = apply_ignore_to_listings()
+        matched = match_current(kind='listings') if listings.get('items') or removed else store.load_matched()
+        result = _action_payload(matched, listings={
+            'scanned_at': listings.get('scanned_at'),
+            'item_count': listings.get('item_count') or len(listings.get('items') or []),
+            'tabs': listings.get('tabs') or [],
+        })
+        result['settings'] = settings
+        result['ignore_filters'] = filter_catalog()
+        result['removed'] = removed
+        return jsonify(result)
+    except ValueError as exc:
+        return _error(exc)
 
 
 @bp.route('/display-currency', methods=['POST'])
