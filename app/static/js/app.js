@@ -989,7 +989,7 @@
       tr.dataset.itemSource = 'stash';
       tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
-        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span>${refreshButtonHtml('item', String(index))}</div></td>
+        <td><div class="item-cell">${refreshButtonHtml('item', String(index))}${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span></div></td>
         <td><span class="tab-pill" style="background:${tabColor((row.tabs && row.tabs[0]) || row.tab)}">${escapeHtml(row.tab || '')}</span></td>
         <td>${row.stack || 1}</td>
         <td>${fmtListedPrice(row)}</td>
@@ -1081,7 +1081,7 @@
       tr.dataset.itemSource = 'unpriced';
       tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
-        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}${row.combined ? ` ×${row.stack || row.members.length}` : ''}</span>${refreshButtonHtml('item', String(index))}</div></td>
+        <td><div class="item-cell">${refreshButtonHtml('item', String(index))}${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}${row.combined ? ` ×${row.stack || row.members.length}` : ''}</span></div></td>
         <td>${escapeHtml(row.tab || '')}</td>
         <td>${escapeHtml(row.rarity || '')}</td>
         <td>${fmtListedPrice(row)}</td>
