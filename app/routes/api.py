@@ -9,7 +9,7 @@ from app.services.ignore import apply_ignore_to_listings, filter_catalog
 from app.services.item_popup import build_item_popup
 from app.services.listings import list_leagues as trade_leagues
 from app.services.matcher import catalog_rows, match_current, set_manual_price, set_price_override
-from app.services.scan_job import job_status, request_stop, reset_job, start_scan
+from app.services.scan_job import job_status, request_stop, reset_job, start_refresh, start_scan
 from app.services.price_scheduler import scheduler_status
 from app.services.prices import list_leagues as ninja_leagues
 from app.services.prices import refresh_prices
@@ -219,6 +219,17 @@ def update_listings():
     league = (payload.get('league') or settings.get('league') or '').strip()
     try:
         return jsonify(start_scan('update', account, league, match_after=True, client_id=_client_id()))
+    except ValueError as exc:
+        return _error(exc)
+
+
+@bp.route('/refresh-listings', methods=['POST'])
+def refresh_listings_route():
+    payload = _payload()
+    ids = payload.get('ids') if isinstance(payload.get('ids'), list) else None
+    tab = payload.get('tab')
+    try:
+        return jsonify(start_refresh(ids=ids, tab=tab, client_id=_client_id()))
     except ValueError as exc:
         return _error(exc)
 

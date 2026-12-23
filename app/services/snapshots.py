@@ -340,14 +340,20 @@ def diff_snapshots(earlier_id, later_id):
 
 
 def _inventory(items):
-    """Group snapshot items by name and sum their stack quantities."""
+    """Group identical snapshot items for display and sum their stack quantities."""
     groups = {}
     for item in items or []:
         name = (item.get('display_name') or '').strip() or 'Unknown'
-        row = groups.get(name)
+        rarity = str(item.get('rarity') or '').strip().lower()
+        unit = item.get('unit_divine')
+        unit_key = 'unpriced' if unit is None else f'{float(unit):.6f}'
+        group_key = name if rarity in ('rare', 'magic') else f'{name}|{rarity}|{unit_key}'
+        if rarity in ('rare', 'magic'):
+            group_key = f'{group_key}|{item.get("key") or name}'
+        row = groups.get(group_key)
         if row is None:
             row = {
-                'key': name,
+                'key': item.get('key') or group_key,
                 'display_name': name,
                 'tab': item.get('tab') or '',
                 'stack': 0,
@@ -357,9 +363,11 @@ def _inventory(items):
                 'theoretical_divine': 0.0,
                 'listed_count': 0,
                 'price_source': item.get('price_source'),
+                'rarity': item.get('rarity') or '',
                 'tabs': [],
+                'members': [],
             }
-            groups[name] = row
+            groups[group_key] = row
         stack = int(item.get('stack') or 1)
         row['stack'] += stack
         if item.get('total_divine') is not None:
@@ -375,9 +383,23 @@ def _inventory(items):
         if tab and tab not in row['tabs']:
             row['tabs'].append(tab)
             row['tab'] = ', '.join(row['tabs'])
+        row['members'].append({
+            'id': item.get('key'),
+            'key': item.get('key'),
+            'display_name': name,
+            'tab': item.get('tab') or '',
+            'stack': stack,
+            'rarity': item.get('rarity') or '',
+            'unit_divine': item.get('unit_divine'),
+            'total_divine': item.get('total_divine'),
+            'listed_price': item.get('listed_price'),
+            'listed_divine': item.get('listed_divine'),
+        })
     for row in groups.values():
         if row.get('unit_divine') is None and row.get('listed_count') and row.get('stack'):
             row['unit_divine'] = float(row.get('listed_divine') or 0) / float(row['stack'])
+        if len(row.get('members') or []) < 2:
+            row['members'] = []
     return groups
 
 
@@ -761,6 +783,7 @@ def _diff_row(meta, before, after):
         'key': meta.get('key') or meta.get('display_name'),
         'display_name': after.get('display_name') or before.get('display_name') or meta.get('name'),
         'tab': after.get('tab') or before.get('tab') or meta.get('tab'),
+        'rarity': after.get('rarity') or before.get('rarity') or meta.get('rarity') or '',
         'quantity_before': qty_before,
         'quantity_after': qty_after,
         'quantity_delta': quantity_delta,
@@ -770,6 +793,8 @@ def _diff_row(meta, before, after):
         'change_divine': value_after - value_before,
         'change_theoretical': listed_after - listed_before,
         'unpriced': price is None,
+        'members': after.get('members') or before.get('members') or meta.get('members') or [],
+        'stack': qty_after or qty_before,
     }
 
 

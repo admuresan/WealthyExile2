@@ -38,6 +38,9 @@ CONTENT = {
     'stop_scan': 'Stop scan',
     'scan_error_detail': 'Detail',
     'refresh_prices': 'Refresh prices',
+    'refresh_item': 'Refresh this item',
+    'refresh_tab': 'Refresh this tab',
+    'refresh_tab_tip': 'Fetches the current listings in this tab. New stacks in the tab will not show up until Update.',
     'scan_and_match': 'Scan and match',
     'scan_match_tip': 'This is a long process because it runs a full listing scan. Use it at the start. After that, Update is preferred.',
     'save_settings': 'Save settings',
@@ -266,7 +269,7 @@ CONTENT = {
             'view': 'stash',
             'title': 'Tabs and snapshots',
             'what': 'The side list filters the item table by tab, or shows recent snapshots.',
-            'how': 'Use the checkboxes to show one or more tabs. All tabs selects or clears every tab. Each tab shows its computed value, then the if-sold listed total in brackets. Switch from Tabs to Snapshots in this side list to select the newest snapshot.',
+            'how': 'Use the checkboxes to show one or more tabs. All tabs selects or clears every tab. Each tab shows its computed value, then the if-sold listed total in brackets. The refresh button on a tab fetches the listing ids already stored for that tab and does not search. Hover that button: new stacks in the tab will not show up until Update. Switch from Tabs to Snapshots in this side list to select the newest snapshot.',
             'when': 'Check the tabs you want to compare. Open a snapshot when you want to inspect an earlier match.',
         },
         {
@@ -275,7 +278,7 @@ CONTENT = {
             'view': 'stash',
             'title': 'Item table',
             'what': 'This is the matched listing table: name, tab, quantity, listed price, unit price, and total.',
-            'how': 'Type in Filter items to search. Click a column header to sort. Click an item to open its popup, with the item card on top and a Details pane at the bottom. Listed price is the trade listing price stored from the scan, such as 10 chaos. Unit prices show exalted, chaos, and divine; a currency is blank when it does not apply. Totals follow the wealth currency dropdown.',
+            'how': 'Type in Filter items to search. Click a column header to sort. Identical stackable listings with the same name and unit value, and uniques with the same name and unit value, show as one row with the combined quantity and total. Rare and magic items stay separate. Click an item to open its popup, with the item card on top and a Details pane at the bottom. A combined unique opens tabs for each original unique, and each tab keeps that item\'s own stats. Opening the popup loads the first unique; switching tabs loads that unique if its listing details are not already stored. The refresh icon after an item fetches the listing ids already stored for that display row and does not search. Listed price is the trade listing price stored from the scan, such as 10 chaos. Unit prices show exalted, chaos, and divine; a currency is blank when it does not apply. Totals follow the wealth currency dropdown.',
             'when': 'Use this to review what is listed and what each stack is worth after a match.',
         },
         {

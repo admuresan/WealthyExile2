@@ -12,7 +12,7 @@ from app.services.http_client import (
     set_cancel_check,
     set_trade_activity,
 )
-from app.services.listings import scan_account, update_window
+from app.services.listings import refresh_listing_ids, refresh_listings, scan_account, update_window
 from app.services.matcher import catalog_rows, match_current
 from app.services.prices import auto_refresh_seconds, prices_are_fresh, refresh_prices
 from app.services.snapshots import list_snapshots, record_snapshot, wealth_series
@@ -125,6 +125,43 @@ def request_stop(client_id=None):
     return job_status(client_id)
 
 
+def start_refresh(ids=None, tab=None, client_id=None):
+    """Start a fetch-only refresh for stored listing ids."""
+    client_id = (client_id or '').strip()
+    if not client_id:
+        raise ValueError('Browser cache id is required')
+    cache = copy.deepcopy(store.export_workspace())
+    if not refresh_listing_ids(ids=ids, tab=tab):
+        raise ValueError('No listing ids to refresh')
+    with _LOCK:
+        if _JOB['running']:
+            raise ValueError('A scan is already running')
+        _JOB.update({
+            'running': True,
+            'cancel': False,
+            'mode': 'refresh',
+            'exist': None,
+            'found': 0,
+            'percent': 0.0,
+            'eta_seconds': None,
+            'message': 'Working…',
+            'error': False,
+            'error_detail': None,
+            'stopped': False,
+            'result': None,
+            'live': None,
+            'client_id': client_id,
+        })
+    set_trade_activity('start', 'Starting listing refresh')
+    thread = threading.Thread(
+        target=_run_refresh,
+        args=(ids, tab, cache),
+        daemon=True,
+    )
+    thread.start()
+    return job_status(client_id)
+
+
 def start_scan(mode, account, league, match_after=True, refresh_if_needed=False, client_id=None):
     """Start a full scan, update, or scan-and-match job."""
     account = (account or '').strip()
@@ -210,6 +247,82 @@ def _on_update(listings):
     with _LOCK:
         if _JOB['running']:
             _JOB['live'] = live
+
+
+def _run_refresh(ids, tab, cache):
+    store.begin_workspace(cache)
+    set_cancel_check(_cancelled)
+    found = 0
+    try:
+        def on_progress(snapshot):
+            _on_progress(snapshot)
+
+        def on_update(listings):
+            matched = match_current(snapshot=False)
+            live = _action_payload(matched, listings={
+                'scanned_at': listings.get('scanned_at'),
+                'item_count': listings.get('item_count'),
+                'tabs': listings.get('tabs'),
+            })
+            with _LOCK:
+                if _JOB['running']:
+                    _JOB['live'] = live
+
+        payload = refresh_listings(ids=ids, tab=tab, on_progress=on_progress, on_update=on_update)
+        found = payload.get('item_count') or 0
+        matched = match_current(snapshot=True, kind='listings')
+        result = _action_payload(matched, listings={
+            'scanned_at': payload.get('scanned_at'),
+            'item_count': payload.get('item_count'),
+            'tabs': payload.get('tabs'),
+        })
+        with _LOCK:
+            _JOB.update({
+                'running': False,
+                'cancel': False,
+                'found': found,
+                'percent': 100.0,
+                'eta_seconds': 0,
+                'message': 'Ready',
+                'error': False,
+                'error_detail': None,
+                'stopped': False,
+                'result': result,
+                'live': result,
+            })
+    except RequestCancelled:
+        found = _current_found()
+        with _LOCK:
+            live = _JOB.get('live')
+            _JOB.update({
+                'running': False,
+                'cancel': False,
+                'message': f'Refresh stopped after {found} listings',
+                'error': False,
+                'error_detail': None,
+                'stopped': True,
+                'result': live,
+            })
+    except Exception as exc:
+        found = _current_found()
+        detail = str(exc)
+        if isinstance(exc, HttpError) and exc.status:
+            detail = f'HTTP {exc.status}: {detail}' if not detail.startswith('HTTP ') else detail
+        with _LOCK:
+            live = _JOB.get('live')
+            _JOB.update({
+                'running': False,
+                'cancel': False,
+                'message': 'Refresh errored',
+                'error': True,
+                'error_detail': detail,
+                'stopped': False,
+                'result': live,
+            })
+    finally:
+        set_cancel_check(None)
+        clear_trade_activity()
+        store.end_workspace()
 
 
 def _run_scan(mode, account, league, match_after, refresh_if_needed, cache):

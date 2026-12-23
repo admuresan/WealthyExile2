@@ -99,8 +99,60 @@ def build_item_popup(source, item):
     clicked = dict(item or {})
     if not clicked:
         raise ValueError('Item is required')
+    members = clicked.get('members') if isinstance(clicked.get('members'), list) else []
+    members = [dict(member) for member in members if isinstance(member, dict)]
+    if len(members) > 1:
+        unique_group = _rarity_key(clicked) == 'unique' or any(_rarity_key(member) == 'unique' for member in members)
+        if unique_group:
+            try:
+                active = int(clicked.get('variant_index') or 0)
+            except (TypeError, ValueError):
+                active = 0
+            active = max(0, min(active, len(members) - 1))
+            variants = []
+            for index, member in enumerate(members):
+                clean = dict(member)
+                clean.pop('members', None)
+                popup = _build_single_popup(source, clean, enrich=(index == active))
+                popup['variant_label'] = _variant_label(clean, index, len(members))
+                variants.append(popup)
+            payload = dict(variants[active])
+            payload['variants'] = variants
+            payload['combined_count'] = len(variants)
+            payload['variant_index'] = active
+            return payload
+        first = dict(members[0])
+        first.pop('members', None)
+        if clicked.get('stack') not in (None, ''):
+            first['stack'] = clicked.get('stack')
+        popup = _build_single_popup(source, first)
+        if clicked.get('stack') not in (None, ''):
+            popup.setdefault('main', {})['stack'] = str(clicked.get('stack'))
+        return popup
+    return _build_single_popup(source, clicked)
+
+
+def _variant_label(member, index, total):
+    """Return a short tab label for one combined unique."""
+    listed = str(member.get('listed_price') or '').strip()
+    tab = str(member.get('tab') or '').strip()
+    parts = [str(index + 1)]
+    if tab:
+        parts.append(tab)
+    if listed:
+        parts.append(listed)
+    label = ' · '.join(parts)
+    return label if total > 1 else str(index + 1)
+
+
+def _build_single_popup(source, item, enrich=True):
+    """Return a popup payload for one listing."""
+    clicked = dict(item or {})
+    if not clicked:
+        raise ValueError('Item is required')
     resolved = _resolve_item(source, clicked)
-    resolved = _maybe_enrich_listing(resolved)
+    if enrich:
+        resolved = _maybe_enrich_listing(resolved)
     poedb = _lookup_poedb(resolved)
     layout = _layout_for(resolved)
     if layout == 'generic' and _poedb_looks_like_gear(poedb):
@@ -123,6 +175,7 @@ def build_item_popup(source, item):
         'details': _details_for(layout, resolved, poedb),
         'poedb_url': poedb.get('url') if poedb.get('ok') else '',
         'poedb_label': 'poedb info',
+        'needs_details': _popup_needs_details(resolved),
     }
     return popup
 
@@ -262,6 +315,13 @@ def _maybe_enrich_listing(item):
 def _needs_listing_details(item):
     layout = _layout_for(item)
     return layout in ('equipment', 'gem', 'waystone', 'tablet', 'flask', 'jewel', 'generic')
+
+
+def _popup_needs_details(item):
+    """Return True when this listing still needs a fetch before its popup is complete."""
+    if not item.get('id') or not listing_needs_details(item):
+        return False
+    return _needs_listing_details(item)
 
 
 def _fetch_listing_details(item):

@@ -44,7 +44,7 @@
 
   function setStatus(text, working) {
     $('status').textContent = text;
-    document.querySelectorAll('.toolbar .btn, #save-settings, #clear-cache, #ignore-add-rule, #ignore-add-filter').forEach((btn) => {
+    document.querySelectorAll('.toolbar .btn, #save-settings, #clear-cache, #ignore-add-rule, #ignore-add-filter, .item-refresh, .tab-refresh').forEach((btn) => {
       if (btn.id === 'scan-stop' || btn.id === 'scan-error-detail') return;
       btn.disabled = !!working;
     });
@@ -252,6 +252,9 @@
 
   function fmtListedPrice(row) {
     if (!row) return '—';
+    if (row.combined && row.listed_divine != null && row.listed_divine !== '') {
+      return fmtTotal(row.listed_divine);
+    }
     let text = '';
     if (row.listed_price) text = String(row.listed_price);
     else if (row.listed_amount != null && row.listed_amount !== '' && row.listed_currency) {
@@ -259,6 +262,91 @@
     }
     if (!text) return '—';
     return escapeHtml(text.replace(/-?\d+(?:\.\d+)?/g, (match) => fmtNumber(match)));
+  }
+
+  function isUniqueRow(row) {
+    return String((row && row.rarity) || '').toLowerCase() === 'unique' || Number(row && row.frame_type) === 3;
+  }
+
+  function canCombineDisplay(row) {
+    const rarity = String((row && row.rarity) || '').toLowerCase();
+    return rarity !== 'rare' && rarity !== 'magic';
+  }
+
+  function displayValueKey(row) {
+    if (!row || row.unit_divine == null || row.unit_divine === '') return 'unpriced';
+    const value = Number(row.unit_divine);
+    return Number.isNaN(value) ? 'unpriced' : value.toFixed(6);
+  }
+
+  function displayGroupKey(row) {
+    if (!canCombineDisplay(row)) return `solo:${row.id || row.key || row.display_name || ''}`;
+    const name = String(row.display_name || row.name || '').trim().toLowerCase();
+    return [name, String(row.rarity || '').toLowerCase(), displayValueKey(row)].join('|');
+  }
+
+  function memberRef(row) {
+    return {
+      id: row.id || row.key || '',
+      key: row.key || row.id || '',
+      display_name: row.display_name || row.name || '',
+      name: row.name || '',
+      tab: row.tab || '',
+      rarity: row.rarity || '',
+      stack: row.stack || 1,
+      unit_divine: row.unit_divine,
+      total_divine: row.total_divine,
+      listed_price: row.listed_price,
+      listed_divine: row.listed_divine,
+      frame_type: row.frame_type,
+    };
+  }
+
+  function combineDisplayRows(rows) {
+    const groups = [];
+    const index = {};
+    (rows || []).forEach((row) => {
+      const key = displayGroupKey(row);
+      if (index[key] == null) {
+        index[key] = groups.length;
+        groups.push(Object.assign({}, row, {
+          members: [memberRef(row)],
+          stack: Number(row.stack) || 1,
+          total_divine: row.total_divine,
+          listed_divine: row.listed_divine,
+          tabs: row.tab ? [row.tab] : [],
+          combined: false,
+        }));
+        return;
+      }
+      const group = groups[index[key]];
+      group.members.push(memberRef(row));
+      group.stack = (Number(group.stack) || 0) + (Number(row.stack) || 1);
+      if (row.total_divine != null && row.total_divine !== '') {
+        group.total_divine = (Number(group.total_divine) || 0) + Number(row.total_divine);
+      }
+      if (row.listed_divine != null && row.listed_divine !== '') {
+        group.listed_divine = (Number(group.listed_divine) || 0) + Number(row.listed_divine);
+      }
+      if (row.tab && group.tabs.indexOf(row.tab) < 0) group.tabs.push(row.tab);
+      group.tab = group.tabs.join(', ');
+      group.combined = true;
+    });
+    return groups;
+  }
+
+  function popupItemFromRow(row) {
+    const item = memberRef(row);
+    item.stack = row.stack || row.quantity_after || item.stack;
+    item.rarity = row.rarity || item.rarity;
+    item.unit_divine = row.unit_divine != null ? row.unit_divine : row.price;
+    const members = row.members || [];
+    if (members.length > 1) {
+      item.members = members.map(memberRef);
+      item.combined = true;
+      item.stack = row.stack || row.quantity_after || members.length;
+    }
+    return item;
   }
 
   function fmtTotal(divineValue, signed) {
@@ -764,8 +852,39 @@
     state.knownTabs = new Set(names);
   }
 
-  function tabFilterLabel(name, checked, key) {
-    return `<label class="tab-check"><input type="checkbox" data-key="${escapeHtml(key)}" ${checked ? 'checked' : ''}><span>${escapeHtml(name)}</span></label>`;
+  function tabFilterLabel(name, checked, key, refreshHtml) {
+    const inputId = `tab-check-${String(key || '').replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    return `<span class="tab-check"><input id="${escapeHtml(inputId)}" type="checkbox" data-key="${escapeHtml(key)}" ${checked ? 'checked' : ''}>${refreshHtml || ''}<label for="${escapeHtml(inputId)}">${escapeHtml(name)}</label></span>`;
+  }
+
+  function refreshButtonHtml(kind, value) {
+    const tab = kind === 'tab';
+    const label = tab ? (content.refresh_tab || 'Refresh this tab') : (content.refresh_item || 'Refresh this item');
+    const tip = tab ? (content.refresh_tab_tip || 'Fetches the current listings in this tab. New stacks in the tab will not show up until Update.') : label;
+    return `<button type="button" class="${tab ? 'tab-refresh' : 'item-refresh'} has-tip" data-refresh-${tab ? 'tab' : 'item'}="${escapeHtml(value)}" title="${escapeHtml(tip)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(label)}">↻</button>`;
+  }
+
+  function refreshIdsFromRow(row) {
+    const members = row && row.members && row.members.length ? row.members : [row];
+    return members.map((member) => member && (member.id || member.key)).filter(Boolean);
+  }
+
+  async function startRefresh(payload) {
+    try {
+      setStatus(content.status_working || 'Working…', true);
+      setScanControls(true, '');
+      showScanActivity({ running: true, activity: 'Starting listing refresh' });
+      await api('/api/refresh-listings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      });
+      await pollScan();
+    } catch (err) {
+      setStatus(err.message, false);
+      setScanControls(false, '');
+      showScanActivity(null);
+    }
   }
 
   function renderTabs() {
@@ -776,7 +895,7 @@
     const allChecked = names.length > 0 && names.every((name) => state.selectedTabs.has(name));
     const all = document.createElement('li');
     all.className = allChecked ? 'active' : '';
-    all.innerHTML = `${tabFilterLabel(content.all_tabs || 'All tabs', allChecked, '__all__')}<b>${fmtWithListed((state.matched.totals || {}).divine || 0, (state.matched.totals || {}).theoretical_divine)}</b>`;
+    all.innerHTML = `${tabFilterLabel(content.all_tabs || 'All tabs', allChecked, '__all__', refreshButtonHtml('tab', '__all__'))}<b>${fmtWithListed((state.matched.totals || {}).divine || 0, (state.matched.totals || {}).theoretical_divine)}</b>`;
     const allBox = all.querySelector('input');
     allBox.indeterminate = !allChecked && names.some((name) => state.selectedTabs.has(name));
     allBox.addEventListener('change', () => {
@@ -785,7 +904,7 @@
       renderStash();
     });
     all.addEventListener('click', (event) => {
-      if (event.target.closest('input, label')) return;
+      if (event.target.closest('input, label, .tab-refresh')) return;
       allBox.checked = !allBox.checked;
       allBox.dispatchEvent(new Event('change'));
     });
@@ -796,7 +915,7 @@
       li.className = checked ? 'active' : '';
       li.style.background = TAB_COLORS[index % TAB_COLORS.length];
       li.style.color = '#151515';
-      li.innerHTML = `${tabFilterLabel(tab.name, checked, tab.name)}<b>${fmtWithListed(tab.total_divine, tabIfSold(tab))}</b>`;
+      li.innerHTML = `${tabFilterLabel(tab.name, checked, tab.name, refreshButtonHtml('tab', tab.name))}<b>${fmtWithListed(tab.total_divine, tabIfSold(tab))}</b>`;
       const box = li.querySelector('input');
       box.addEventListener('change', () => {
         if (box.checked) state.selectedTabs.add(tab.name);
@@ -805,7 +924,7 @@
         renderStash();
       });
       li.addEventListener('click', (event) => {
-        if (event.target.closest('input, label')) return;
+        if (event.target.closest('input, label, .tab-refresh')) return;
         box.checked = !box.checked;
         box.dispatchEvent(new Event('change'));
       });
@@ -855,12 +974,12 @@
     const filter = ($('stash-filter').value || '').toLowerCase();
     const unitMin = minPriceFilter('min-unit-price', 'min-unit-currency');
     const totalMin = minPriceFilter('min-total-price', 'min-total-currency');
-    const rows = sortRows(state.matched.priced || [], state.sort.stash).filter((row) => {
+    const visible = (state.matched.priced || []).filter((row) => {
       if (!state.selectedTabs.has(row.tab)) return false;
       if (!meetsMinPrice(row.unit_divine, unitMin)) return false;
-      if (!meetsMinPrice(row.total_divine, totalMin)) return false;
       return !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter);
     });
+    const rows = sortRows(combineDisplayRows(visible).filter((row) => meetsMinPrice(row.total_divine, totalMin)), state.sort.stash);
     const body = $('stash-table').querySelector('tbody');
     body.innerHTML = '';
     state.stashRows = rows;
@@ -870,8 +989,8 @@
       tr.dataset.itemSource = 'stash';
       tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
-        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span></div></td>
-        <td><span class="tab-pill" style="background:${tabColor(row.tab)}">${escapeHtml(row.tab || '')}</span></td>
+        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span>${refreshButtonHtml('item', String(index))}</div></td>
+        <td><span class="tab-pill" style="background:${tabColor((row.tabs && row.tabs[0]) || row.tab)}">${escapeHtml(row.tab || '')}</span></td>
         <td>${row.stack || 1}</td>
         <td>${fmtListedPrice(row)}</td>
         <td>${fmtTriple(row.unit_divine, row)}</td>
@@ -950,8 +1069,9 @@
 
   function renderUnpriced() {
     const filter = ($('unpriced-filter').value || '').toLowerCase();
-    const rows = sortRows(state.matched.unpriced || [], state.sort.unpriced)
+    const visible = (state.matched.unpriced || [])
       .filter((row) => !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter));
+    const rows = sortRows(combineDisplayRows(visible), state.sort.unpriced);
     const body = $('unpriced-table').querySelector('tbody');
     body.innerHTML = '';
     state.unpricedRows = rows;
@@ -961,7 +1081,7 @@
       tr.dataset.itemSource = 'unpriced';
       tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
-        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}</span></div></td>
+        <td><div class="item-cell">${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}<span>${escapeHtml(row.display_name)}${row.combined ? ` ×${row.stack || row.members.length}` : ''}</span>${refreshButtonHtml('item', String(index))}</div></td>
         <td>${escapeHtml(row.tab || '')}</td>
         <td>${escapeHtml(row.rarity || '')}</td>
         <td>${fmtListedPrice(row)}</td>
@@ -1192,7 +1312,7 @@
   function openItemFromRow(event, source, rows) {
     const row = itemRowFromEvent(event, rows);
     if (!row) return;
-    openItemPopup(source, row);
+    openItemPopup(source, popupItemFromRow(row));
   }
 
   function closeItemPopup() {
@@ -1202,10 +1322,15 @@
     document.body.classList.remove('item-popup-open');
   }
 
+  let itemPopupSource = 'stash';
+  let itemPopupMembers = [];
+
   async function openItemPopup(source, row) {
     const root = $('item-popup-root');
     const body = $('item-popup-body');
     if (!root || !body) return;
+    itemPopupSource = source;
+    itemPopupMembers = (row && row.members) || [];
     root.classList.remove('hidden');
     document.body.classList.add('item-popup-open');
     body.innerHTML = `<div class="item-popup-loading">${escapeHtml(content.item_popup_loading || 'Loading item…')}</div>`;
@@ -1221,24 +1346,62 @@
     }
   }
 
-  function renderItemPopup(popup) {
+  async function showItemVariant(popup, variantIndex) {
+    const variants = popup.variants || [];
+    const index = Math.max(0, Math.min(Number(variantIndex) || 0, Math.max(variants.length - 1, 0)));
+    const variant = variants[index];
+    const member = itemPopupMembers[index];
+    if (variant && variant.needs_details && member) {
+      const body = $('item-popup-body');
+      if (body) body.innerHTML = `<div class="item-popup-loading">${escapeHtml(content.item_popup_loading || 'Loading item…')}</div>`;
+      try {
+        const data = await api('/api/item-popup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: itemPopupSource, item: member }),
+        });
+        const loaded = data.popup || {};
+        loaded.variant_label = variant.variant_label;
+        variants[index] = loaded;
+        popup.variants = variants;
+        renderItemPopup(popup, index);
+      } catch (err) {
+        if (body) body.innerHTML = `<div class="item-popup-loading">${escapeHtml(err.message)}</div>`;
+      }
+      return;
+    }
+    renderItemPopup(popup, index);
+  }
+
+  function renderItemPopup(popup, variantIndex) {
     const body = $('item-popup-body');
     if (!body) return;
-    const rarity = popup.rarity || 'normal';
-    const main = popup.main || {};
+    const variants = popup.variants || [];
+    const index = Math.max(0, Math.min(Number(variantIndex) || 0, Math.max(variants.length - 1, 0)));
+    const current = variants.length ? variants[index] : popup;
+    const rarity = current.rarity || 'normal';
+    const main = current.main || {};
+    const tabs = variants.length > 1 ? `
+      <div class="item-variant-tabs">
+        ${variants.map((variant, variantIdx) => `
+          <button type="button" class="item-variant-tab${variantIdx === index ? ' active' : ''}" data-variant="${variantIdx}">
+            ${escapeHtml(variant.variant_label || String(variantIdx + 1))}
+          </button>`).join('')}
+      </div>` : '';
     body.innerHTML = `
+      ${tabs}
       <article class="item-card item-rarity-${escapeHtml(rarity)}">
         <header class="item-card-head">
           <div class="item-card-title">
-            <h2 id="item-popup-title">${escapeHtml(popup.title || '')}</h2>
-            ${popup.subtitle ? `<div class="item-type">${escapeHtml(popup.subtitle)}</div>` : ''}
+            <h2 id="item-popup-title">${escapeHtml(current.title || '')}</h2>
+            ${current.subtitle ? `<div class="item-type">${escapeHtml(current.subtitle)}</div>` : ''}
           </div>
           <button type="button" class="item-card-close" id="item-popup-close" aria-label="${escapeHtml(content.item_popup_close || 'Close')}">×</button>
         </header>
         <div class="item-hero">
-          ${popup.icon ? `<img src="${escapeHtml(popup.icon)}" alt="">` : ''}
+          ${current.icon ? `<img src="${escapeHtml(current.icon)}" alt="">` : ''}
           <div class="item-hero-copy">
-            ${(popup.flags || []).map((flag) => `<div class="item-flag">${escapeHtml(flag)}</div>`).join('')}
+            ${(current.flags || []).map((flag) => `<div class="item-flag">${escapeHtml(flag)}</div>`).join('')}
             ${main.item_level ? `<div class="muted-line">Item Level: ${escapeHtml(main.item_level)}</div>` : ''}
             ${main.level != null && main.level !== '' ? `<div class="muted-line">Level: ${escapeHtml(main.level)}</div>` : ''}
             ${main.quality != null && main.quality !== '' ? `<div class="muted-line">Quality: +${escapeHtml(main.quality)}%</div>` : ''}
@@ -1246,15 +1409,18 @@
             ${main.stack ? `<div class="muted-line">Stack Size: ${escapeHtml(main.stack)}</div>` : ''}
           </div>
         </div>
-        ${renderItemMain(popup.layout, main)}
+        ${renderItemMain(current.layout, main)}
         <div class="item-actions">
-          ${popup.poedb_url ? `<a class="btn" href="${escapeHtml(popup.poedb_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(popup.poedb_label || content.item_poedb || 'poedb info')}</a>` : ''}
+          ${current.poedb_url ? `<a class="btn" href="${escapeHtml(current.poedb_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(current.poedb_label || content.item_poedb || 'poedb info')}</a>` : ''}
         </div>
         <section class="item-details" id="item-details">
           <button type="button" class="item-details-toggle" id="item-details-toggle">${escapeHtml(content.item_details || 'Details')}</button>
-          <div class="item-details-body">${renderItemDetails(popup.details || [])}</div>
+          <div class="item-details-body">${renderItemDetails(current.details || [])}</div>
         </section>
       </article>`;
+    body.querySelectorAll('.item-variant-tab').forEach((btn) => {
+      btn.addEventListener('click', () => showItemVariant(popup, Number(btn.dataset.variant) || 0));
+    });
     const closeBtn = $('item-popup-close');
     if (closeBtn) closeBtn.addEventListener('click', closeItemPopup);
     const toggle = $('item-details-toggle');
@@ -1559,6 +1725,14 @@
   $('prices-filter').addEventListener('input', renderPrices);
   $('unpriced-filter').addEventListener('input', renderUnpriced);
   $('stash-table').addEventListener('click', (event) => {
+    const refresh = event.target.closest('.item-refresh');
+    if (refresh) {
+      event.preventDefault();
+      event.stopPropagation();
+      const row = (state.stashRows || [])[Number(refresh.getAttribute('data-refresh-item'))];
+      if (row) startRefresh({ ids: refreshIdsFromRow(row) });
+      return;
+    }
     openItemFromRow(event, 'stash', state.stashRows);
   });
   $('diff-table').addEventListener('click', (event) => {
@@ -1589,7 +1763,22 @@
     }
   });
   $('snap-filter').addEventListener('input', renderDiffTable);
+  $('tab-list').addEventListener('click', (event) => {
+    const refresh = event.target.closest('.tab-refresh');
+    if (!refresh) return;
+    event.preventDefault();
+    event.stopPropagation();
+    startRefresh({ tab: refresh.getAttribute('data-refresh-tab') || '' });
+  });
   $('unpriced-table').addEventListener('click', async (event) => {
+    const refresh = event.target.closest('.item-refresh');
+    if (refresh) {
+      event.preventDefault();
+      event.stopPropagation();
+      const row = (state.unpricedRows || [])[Number(refresh.getAttribute('data-refresh-item'))];
+      if (row) startRefresh({ ids: refreshIdsFromRow(row) });
+      return;
+    }
     if (!event.target.closest('.manual-box, input, select, button')) {
       openItemFromRow(event, 'unpriced', state.unpricedRows);
       return;
@@ -1600,14 +1789,21 @@
     const box = btn.closest('.manual-box');
     const input = box.querySelector('input');
     const currency = box.querySelector('select');
+    const row = (state.unpricedRows || []).find((item) => String(item.key) === String(key));
+    const keys = row && row.combined && row.members && row.members.length
+      ? row.members.map((member) => member.key || member.id).filter(Boolean)
+      : [key];
     try {
       setStatus(content.save_price, true);
-      const data = await api('/api/manual-price', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, amount: input.value, currency: currency.value }),
-      });
-      applyState(data);
+      let data = null;
+      for (const memberKey of keys) {
+        data = await api('/api/manual-price', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: memberKey, amount: input.value, currency: currency.value }),
+        });
+      }
+      if (data) applyState(data);
       setStatus(content.status_idle || 'Ready', false);
     } catch (err) {
       setStatus(err.message, false);

@@ -217,6 +217,101 @@ def update_window(scanned_at):
     return None
 
 
+def refresh_listing_ids(ids=None, tab=None):
+    """Return stored listing ids for one display item or one tab."""
+    listings = store.load_listings()
+    items = listings.get('items') or []
+    known = {str(item.get('id')): item for item in items if item.get('id')}
+    wanted = []
+    seen = set()
+    if ids:
+        for raw in ids:
+            item_id = str(raw or '').strip()
+            if item_id and item_id in known and item_id not in seen:
+                wanted.append(item_id)
+                seen.add(item_id)
+        return wanted
+    tab_name = None if tab is None else str(tab)
+    for item in items:
+        item_id = str(item.get('id') or '').strip()
+        if not item_id or item_id in seen:
+            continue
+        if tab_name not in (None, '', '__all__') and str(item.get('tab') or '') != tab_name:
+            continue
+        wanted.append(item_id)
+        seen.add(item_id)
+    return wanted
+
+
+def refresh_listings(ids=None, tab=None, on_progress=None, on_update=None):
+    """Fetch stored listing ids and update or drop them. Does not search the trade site."""
+    wanted = refresh_listing_ids(ids=ids, tab=tab)
+    if not wanted:
+        raise ValueError('No listing ids to refresh')
+    listings = store.load_listings()
+    items = {str(item.get('id')): dict(item) for item in (listings.get('items') or []) if item.get('id')}
+    rules = load_rules()
+    total = len(wanted)
+    checked = 0
+    set_trade_activity('recheck', f'Refreshing 0 of {total} listings')
+    if on_progress:
+        on_progress({'found': 0, 'exist': total, 'percent': 0.0, 'message': f'Refreshing 0 of {total} listings'})
+    for index in range(0, total, FETCH_BATCH):
+        chunk = wanted[index:index + FETCH_BATCH]
+        rows = _fetch_listing_rows(chunk)
+        for offset, item_id in enumerate(chunk):
+            row = rows[offset] if offset < len(rows) else None
+            item = _live_listing(row)
+            if item and item_ignored(item, rules):
+                item = None
+            if item:
+                live_id = str(item.get('id') or item_id)
+                if live_id != item_id:
+                    items.pop(item_id, None)
+                items[live_id] = item
+            else:
+                items.pop(item_id, None)
+        checked = min(index + len(chunk), total)
+        set_trade_activity('recheck', f'Refreshing {checked} of {total} listings')
+        payload = _save_refreshed_listings(listings, items)
+        if on_progress:
+            on_progress({
+                'found': checked,
+                'exist': total,
+                'percent': (checked / total) * 100.0,
+                'message': f'Refreshing {checked} of {total} listings',
+            })
+        if on_update:
+            on_update(payload)
+    return _save_refreshed_listings(listings, items)
+
+
+def _fetch_listing_rows(ids):
+    """Fetch listing rows for stored ids without a search query."""
+    joined = ','.join(ids)
+    data = request_json(TRADE_FETCH + joined, retries=2, timeout=30)
+    return list(data.get('result') or [])
+
+
+def _save_refreshed_listings(listings, items):
+    """Write refreshed listings and keep the last scan time."""
+    kept = [item for item in items.values() if item.get('id')]
+    kept, _removed = strip_ignored_items(kept)
+    kept.sort(key=lambda row: (row.get('tab') or '', row.get('display_name') or ''))
+    payload = {
+        'scanned_at': listings.get('scanned_at'),
+        'account': listings.get('account'),
+        'league': listings.get('league'),
+        'tabs': _tab_summary(kept),
+        'items': kept,
+        'item_count': len(kept),
+        'indexed': listings.get('indexed'),
+        'partial': False,
+    }
+    store.save_listings(payload)
+    return payload
+
+
 def format_eta(seconds):
     """Format an ETA in seconds for the status line."""
     if seconds is None:
