@@ -3,9 +3,10 @@
 from collections import defaultdict
 
 from app.services import store
-from app.services.ignore import CATEGORY_LABELS, infer_category, strip_ignored_items
+from app.services.ignore import CATEGORY_IDS, CATEGORY_LABELS, strip_ignored_items
 from app.services.listings import fill_listed_price
 from app.services.snapshots import record_snapshot
+from app.services.trade_items import catalog_category
 
 
 def normalize_name(value):
@@ -38,6 +39,58 @@ def pretty_category(value):
 
 
 PRICE_CURRENCIES = ('divine', 'chaos', 'exalted')
+TRADE_CATEGORY_IDS = {key for key in CATEGORY_IDS if key != 'any'}
+NINJA_CATEGORY_IDS = {
+    'gloves': 'armour.gloves',
+    'body armour': 'armour.chest',
+    'helmet': 'armour.helmet',
+    'boots': 'armour.boots',
+    'socketless boots': 'armour.boots',
+    'ring': 'accessory.ring',
+    'amulet': 'accessory.amulet',
+    'belt': 'accessory.belt',
+    'tablet': 'map.tablet',
+    'charm': 'flask.charm',
+    'relic': 'sanctum.relic',
+    'jewel': 'jewel',
+    'flask': 'flask',
+    'currency': 'currency',
+    'vaal': 'currency',
+    'runes': 'currency',
+    'essences': 'currency',
+    'verisium': 'currency',
+    'forgemarks': 'currency',
+    'abyss': 'currency',
+    'breach': 'currency',
+    'delirium': 'currency',
+    'expedition': 'currency',
+    'ritual': 'currency',
+    'fragments': 'map.fragment',
+    'uncutgems': 'gem',
+    'lineagesupportgems': 'gem.supportgem',
+    'bow': 'weapon.bow',
+    'two hand mace': 'weapon.twomace',
+    'one hand mace': 'weapon.onemace',
+    'spear': 'weapon.spear',
+    'tower shield': 'armour.towershield',
+    'buckler': 'armour.buckler',
+    'quarterstaff': 'weapon.warstaff',
+    'crest shield': 'armour.crestshield',
+    'staff': 'weapon.staff',
+    'wand': 'weapon.wand',
+    'crossbow': 'weapon.crossbow',
+    'talisman': 'weapon.talisman',
+    'focus': 'armour.focus',
+    'sceptre': 'weapon.sceptre',
+    'quiver': 'armour.quiver',
+    'two hand sword': 'weapon.twosword',
+    'one hand sword': 'weapon.onesword',
+    'targe': 'armour.targe',
+    'dagger': 'weapon.dagger',
+    'claw': 'weapon.claw',
+    'trap': 'weapon.trap',
+    'flail': 'weapon.flail',
+}
 
 
 def normalize_currency(value):
@@ -191,6 +244,9 @@ def match_current(snapshot=True, kind='listings'):
     for item in items:
         fill_listed_price(item)
         row = _price_item(item, catalog, manuals, overrides, rates)
+        category = row.get('category') or ''
+        if category and category != 'other' and item.get('category') != category:
+            item['category'] = category
         if row.get('unit_divine') is None:
             unpriced.append(row)
         else:
@@ -281,7 +337,7 @@ def _price_item(item, catalog, manuals, overrides, rates):
             row['unit_divine'] = unit
             row['total_divine'] = unit * (item.get('stack') or 1)
             row['price_source'] = 'manual'
-            _attach_category(row)
+            _attach_category(row, _find_price(item, catalog))
             return row
 
     match = _find_price(item, catalog)
@@ -297,7 +353,7 @@ def _price_item(item, catalog, manuals, overrides, rates):
         row['ninja_name'] = match.get('name')
         if match.get('icon') and not row.get('icon'):
             row['icon'] = match.get('icon')
-    _attach_category(row)
+    _attach_category(row, match)
     return row
 
 
@@ -385,12 +441,46 @@ def _item_if_sold(item):
     return float(item.get('total_divine') or 0)
 
 
-def _attach_category(row):
+def _attach_category(row, match=None):
     """Store the trade category id and label used by the stash breakdown."""
-    category = infer_category(row) or 'other'
+    category = group_category(row, match)
     row['category'] = category
     row['category_label'] = category_label(category)
     return row
+
+
+def group_category(item, match=None):
+    """Return the grouping category: stored trade category, official catalog, poe.ninja, then other."""
+    stored = str((item or {}).get('category') or '').strip()
+    if stored in TRADE_CATEGORY_IDS:
+        return stored
+    catalog = catalog_category(item)
+    if catalog in TRADE_CATEGORY_IDS:
+        return catalog
+    mapped = ninja_trade_category(match)
+    if mapped:
+        return mapped
+    return 'other'
+
+
+def ninja_trade_category(match):
+    """Map a poe.ninja catalog category onto a trade category id."""
+    if not match:
+        return ''
+    label = _ninja_category_label(match.get('category'))
+    ninja_id = str(match.get('ninja_id') or '').strip().lower()
+    if label == 'ritual' and ninja_id.startswith('omen-'):
+        return 'currency.omen'
+    return NINJA_CATEGORY_IDS.get(label) or ''
+
+
+def _ninja_category_label(value):
+    """Normalize a poe.ninja category label for grouping."""
+    text = str(value or '').strip()
+    if text.startswith('[') and text.endswith(']'):
+        inner = text[1:-1]
+        text = inner.split('|')[-1] if '|' in inner else inner
+    return ' '.join(text.replace('_', ' ').split()).lower()
 
 
 def category_label(category):
@@ -408,11 +498,12 @@ def categories_are_stale(listings, matched):
     """Return True when stored match rows need a category rematch."""
     if not (matched or {}).get('categories'):
         return True
+    catalog = _build_catalog((store.load_prices() or {}).get('entries') or [])
     matched_rows = {}
     for row in ((matched or {}).get('priced') or []) + ((matched or {}).get('unpriced') or []):
         matched_rows[item_key(row)] = row.get('category') or 'other'
     for item in (listings or {}).get('items') or []:
-        inferred = infer_category(item) or 'other'
+        inferred = group_category(item, _find_price(item, catalog))
         if matched_rows.get(item_key(item)) != inferred:
             return True
     return False
@@ -458,7 +549,7 @@ def _category_totals(priced, unpriced):
     return _group_totals(
         priced,
         unpriced,
-        lambda item: item.get('category') or infer_category(item) or 'other',
+        lambda item: item.get('category') or 'other',
         lambda item, key: item.get('category_label') or category_label(key),
     )
 

@@ -30,7 +30,7 @@ DETAIL_KEYS = (
     'properties', 'additional_properties', 'requirements', 'implicit_mods',
     'explicit_mods', 'enchant_mods', 'crafted_mods', 'fractured_mods',
     'desecrated_mods', 'rune_mods', 'utility_mods', 'flavour_text',
-    'descr_text', 'sec_descr_text', 'sockets', 'gem_tabs', 'max_stack',
+    'descr_text', 'sec_descr_text', 'sockets', 'gem_tabs', 'granted_skills', 'max_stack',
     'inventory_w', 'inventory_h', 'duplicated', 'split', 'unidentified_tier',
     'detail_ready',
 )
@@ -169,6 +169,10 @@ def _build_single_popup(source, item, enrich=True):
         or (resolved.get('name') and card_names and normalize_name(card_names[0]) == normalize_name(resolved.get('name')))
     ):
         resolved['rarity'] = 'Unique'
+    if not resolved.get('granted_skills'):
+        fallback_skills = _poedb_granted_skills(poedb)
+        if fallback_skills:
+            resolved['granted_skills'] = fallback_skills
     popup = {
         'source': source,
         'layout': layout,
@@ -214,9 +218,7 @@ def _resolve_item(source, clicked):
         merged.update(listing)
     merged.update({key: value for key, value in clicked.items() if value not in (None, '', [], {})})
     if listing:
-        for key in DETAIL_KEYS:
-            if listing.get(key) not in (None, '', [], {}):
-                merged[key] = listing.get(key)
+        _copy_listing_details(merged, listing)
         for key in ('id', 'tab', 'x', 'y', 'note', 'indexed', 'listed_price', 'listed_amount', 'listed_currency'):
             if listing.get(key) not in (None, ''):
                 merged[key] = listing.get(key)
@@ -246,10 +248,7 @@ def _find_listing(clicked):
             listing = next((item for item in listings if str(item.get('id') or '') == str(row.get('id') or row_id)), None)
             merged = dict(listing or {})
             merged.update(row)
-            if listing:
-                for key in DETAIL_KEYS:
-                    if listing.get(key) not in (None, '', [], {}):
-                        merged[key] = listing.get(key)
+            _copy_listing_details(merged, listing)
             return merged
     name = normalize_name(clicked.get('display_name') or clicked.get('name') or clicked.get('match_name'))
     tab = str(clicked.get('tab') or '')
@@ -263,11 +262,26 @@ def _find_listing(clicked):
         if tab and str(row.get('tab') or '') not in ('', tab):
             continue
         matches.append(row)
+    found = None
     if len(matches) == 1:
-        return dict(matches[0])
-    if matches and tab:
-        return dict(matches[0])
-    return None
+        found = dict(matches[0])
+    elif matches and tab:
+        found = dict(matches[0])
+    if not found:
+        return None
+    listing = next((item for item in listings if str(item.get('id') or '') == str(found.get('id') or found.get('key') or '')), None)
+    _copy_listing_details(found, listing)
+    return found
+
+
+def _copy_listing_details(target, listing):
+    """Keep stored popup fields from the listing fetch, including empty lists."""
+    if not target or not listing:
+        return target
+    for key in DETAIL_KEYS:
+        if key in listing:
+            target[key] = listing.get(key)
+    return target
 
 
 def _find_catalog(clicked):
@@ -302,8 +316,16 @@ def _find_catalog(clicked):
     return None
 
 
+def _listing_fetch_id(item):
+    """Return a trade listing id, ignoring catalog keys and other non-listing ids."""
+    item_id = str((item or {}).get('id') or '').strip()
+    if re.fullmatch(r'[0-9a-fA-F]{64}', item_id):
+        return item_id
+    return ''
+
+
 def _maybe_enrich_listing(item):
-    if not item.get('id') or not listing_needs_details(item):
+    if not _listing_fetch_id(item) or not listing_needs_details(item):
         return item
     if not _needs_listing_details(item):
         return item
@@ -328,13 +350,13 @@ def _needs_listing_details(item):
 
 def _popup_needs_details(item):
     """Return True when this listing still needs a fetch before its popup is complete."""
-    if not item.get('id') or not listing_needs_details(item):
+    if not _listing_fetch_id(item) or not listing_needs_details(item):
         return False
     return _needs_listing_details(item)
 
 
 def _fetch_listing_details(item):
-    item_id = str(item.get('id') or '').strip()
+    item_id = _listing_fetch_id(item)
     if not item_id:
         return None
     data = request_json(TRADE_FETCH + item_id, retries=1, timeout=30)
@@ -375,6 +397,10 @@ def _store_enriched_listing(enriched):
                 continue
             merged = dict(row)
             for key in DETAIL_KEYS:
+                if key == 'granted_skills':
+                    if 'granted_skills' in enriched:
+                        merged[key] = enriched.get(key) or []
+                    continue
                 if enriched.get(key) not in (None, '', [], {}):
                     merged[key] = enriched.get(key)
             for key in (
@@ -417,7 +443,7 @@ def _layout_for(item):
         category.startswith('currency')
         or category.startswith('map.fragment')
         or frame == 5
-        or any(hint in hay for hint in CURRENCY_HINTS)
+        or _hay_has_currency_hint(hay)
     ):
         if _has_mods(item) and not category.startswith('currency'):
             return 'equipment'
@@ -442,8 +468,43 @@ GEAR_LABELS = (
     'body armor', 'shield', 'buckler', 'focus', 'quiver', 'jewel', 'flask',
     'charm', 'wand', 'staff', 'bow', 'crossbow', 'sword', 'axe', 'mace',
     'dagger', 'claw', 'spear', 'flail', 'sceptre', 'talisman', 'quarterstaff',
-    'targe', 'relic', 'tablet',
+    'targe', 'relic', 'tablet', 'cuffs', 'bracers', 'mitts', 'wraps',
+    'gauntlets',
 )
+
+
+def _is_granted_skill_line(line):
+    """Return True when a mod line is a granted skill."""
+    return bool(re.match(r'grants skill\b', str(line or '').strip(), re.I))
+
+
+def _poedb_granted_skills(poedb):
+    """Return granted skills listed on a poedb unique card when the listing has none."""
+    skills = []
+    for line in (poedb or {}).get('mods') or []:
+        text = str(line or '').strip()
+        if not _is_granted_skill_line(text):
+            continue
+        grant = text.split(':', 1)[-1].strip() if ':' in text else text
+        match = re.match(r'level\s+(\d+)\s+(.+)$', grant, re.I)
+        skills.append({
+            'text': text,
+            'name': match.group(2).strip() if match else grant,
+            'level': int(match.group(1)) if match else None,
+            'icon': '',
+            'description': '',
+            'gem_tabs': [],
+        })
+    return skills
+
+
+def _hay_has_currency_hint(hay):
+    """Return True when a currency word appears as its own term in the item text."""
+    text = str(hay or '').lower()
+    for hint in CURRENCY_HINTS:
+        if re.search(r'(^|[^a-z])' + re.escape(hint) + r'([^a-z]|$)', text):
+            return True
+    return False
 
 
 def _has_mods(item):
@@ -581,6 +642,7 @@ def _gem_main(item, poedb):
         'secondary': item.get('sec_descr_text') or poedb.get('usage') or '',
         'gem_tabs': item.get('gem_tabs') or [],
         'mods': _mod_sections(item),
+        'granted_skills': item.get('granted_skills') or [],
         'prices': _price_lines(item),
     }
 
@@ -592,6 +654,7 @@ def _waystone_main(item, poedb):
         'item_level': item.get('ilvl'),
         'properties': _visible_properties(item),
         'mods': _mod_sections(item),
+        'granted_skills': item.get('granted_skills') or [],
         'description': item.get('descr_text') or poedb.get('description') or '',
         'prices': _price_lines(item),
     }
@@ -615,7 +678,9 @@ def _flask_main(item, poedb):
 def _equipment_main(item, poedb, jewel=False):
     mods = _mod_sections(item)
     if not mods and poedb.get('mods') and _rarity_key(item) == 'unique':
-        mods = [{'label': 'Unique', 'kind': 'explicit', 'lines': poedb.get('mods')}]
+        lines = [line for line in poedb.get('mods') if not _is_granted_skill_line(line)]
+        if lines:
+            mods = [{'label': 'Unique', 'kind': 'explicit', 'lines': lines}]
     return {
         'kind': 'jewel' if jewel else 'equipment',
         'item_level': item.get('ilvl'),
@@ -623,6 +688,7 @@ def _equipment_main(item, poedb, jewel=False):
         'properties': _visible_properties(item),
         'requirements': _stat_lines(item.get('requirements')),
         'mods': mods,
+        'granted_skills': item.get('granted_skills') or [],
         'flavour': item.get('flavour_text') or poedb.get('flavour') or [],
         'sockets': item.get('sockets') or [],
         'prices': _price_lines(item),
@@ -637,6 +703,7 @@ def _generic_main(item, poedb):
         'properties': _visible_properties(item),
         'requirements': _stat_lines(item.get('requirements')),
         'mods': _mod_sections(item),
+        'granted_skills': item.get('granted_skills') or [],
         'description': item.get('descr_text') or poedb.get('description') or '',
         'usage': item.get('sec_descr_text') or poedb.get('usage') or '',
         'flavour': item.get('flavour_text') or poedb.get('flavour') or [],

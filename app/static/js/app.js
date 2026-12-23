@@ -491,8 +491,38 @@
     }
   }
 
+  const LISTING_DETAIL_KEYS = [
+    'detail_ready', 'properties', 'additional_properties', 'requirements', 'implicit_mods',
+    'explicit_mods', 'enchant_mods', 'crafted_mods', 'fractured_mods', 'desecrated_mods',
+    'rune_mods', 'utility_mods', 'flavour_text', 'descr_text', 'sec_descr_text', 'sockets',
+    'gem_tabs', 'granted_skills', 'max_stack', 'inventory_w', 'inventory_h', 'duplicated',
+    'split', 'unidentified_tier',
+  ];
+
+  function keepStoredListingDetails(current, incoming) {
+    if (!incoming || typeof incoming !== 'object') return incoming;
+    const currentItems = (((current || {}).listings || {}).items) || [];
+    const incomingListings = incoming.listings;
+    if (!incomingListings || !Array.isArray(incomingListings.items) || !currentItems.length) return incoming;
+    const currentById = {};
+    currentItems.forEach((item) => {
+      if (item && item.id) currentById[item.id] = item;
+    });
+    incomingListings.items = incomingListings.items.map((item) => {
+      const prev = item && item.id ? currentById[item.id] : null;
+      if (!prev || !prev.detail_ready || item.detail_ready) return item;
+      const next = Object.assign({}, item);
+      LISTING_DETAIL_KEYS.forEach((key) => {
+        if (key in prev) next[key] = prev[key];
+      });
+      return next;
+    });
+    return incoming;
+  }
+
   async function rememberCache(cache) {
-    const next = Object.assign(emptyCache(), cache && typeof cache === 'object' ? cache : {});
+    const merged = keepStoredListingDetails(state.cache, cache && typeof cache === 'object' ? cache : {});
+    const next = Object.assign(emptyCache(), merged);
     next.client_id = (state.cache && state.cache.client_id) || next.client_id || newClientId();
     state.cache = next;
     await saveBrowserCache(next);
@@ -884,7 +914,7 @@
         }
         continue;
       }
-      if (group.id === 'map.fragment' && (id === 'map.bosskey' || id.startsWith('map.bosskey.'))) {
+      if (group.id === 'map.fragment' && (id === 'map' || (id.startsWith('map.') && id !== 'map.tablet' && !id.startsWith('map.tablet.')))) {
         return { id: group.id, name: group.name };
       }
       if (id === group.id || id.startsWith(group.id + '.')) return { id: group.id, name: group.name };
@@ -1626,6 +1656,7 @@
         ${priceCheckMode ? renderPriceCheckFilters(current) : renderItemMain(current.layout, main)}
         <div class="item-actions">
           <button type="button" class="btn" id="item-price-check"${priceCheckBusy ? ' disabled' : ''}>${escapeHtml(priceCheckBusy ? (content.item_price_check_searching || 'Searching similar listings…') : (content.item_price_check || 'Price check'))}</button>
+          ${priceCheckMode ? `<button type="button" class="btn item-price-check-cancel" id="item-price-check-cancel" title="${escapeHtml(content.item_price_check_cancel || 'Cancel')}" aria-label="${escapeHtml(content.item_price_check_cancel || 'Cancel')}">×</button>` : ''}
         </div>
         <section class="item-details" id="item-details">
           <div class="item-details-head" id="item-details-toggle">
@@ -1648,6 +1679,8 @@
     if (closeBtn) closeBtn.addEventListener('click', closeItemPopup);
     const priceBtn = $('item-price-check');
     if (priceBtn) priceBtn.addEventListener('click', startPriceCheck);
+    const cancelBtn = $('item-price-check-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', cancelPriceCheck);
     bindPriceCheckFilters();
     const toggle = $('item-details-toggle');
     if (toggle) {
@@ -1785,6 +1818,15 @@
     await runPriceCheck(true);
   }
 
+  function cancelPriceCheck() {
+    priceCheckMode = false;
+    priceCheckBusy = false;
+    priceCheckResults = null;
+    priceCheckSelections = {};
+    closePriceCheckResults();
+    if (itemPopupCurrent) renderItemPopup(itemPopupCurrent, itemPopupVariantIndex);
+  }
+
   async function openPriceCheckSite() {
     if (!priceCheckMode || priceCheckBusy) return;
     try {
@@ -1834,6 +1876,7 @@
     } catch (err) {
       priceCheckResults = { error: err.message, results: [] };
     }
+    if (!priceCheckMode) return;
     priceCheckBusy = false;
     if (itemPopupCurrent) renderItemPopup(itemPopupCurrent, itemPopupVariantIndex);
     else renderPriceCheckResults();
@@ -1871,6 +1914,7 @@
           </header>
           ${row.ilvl != null && row.ilvl !== '' ? `<div class="muted-line">Item Level: ${escapeHtml(row.ilvl)}</div>` : ''}
           ${(row.properties || []).map((line) => `<div class="item-prop">${escapeHtml(line)}</div>`).join('')}
+          ${(row.granted_skills || []).map((skill) => `<div class="item-mod skill">${escapeHtml(skill.text || '')}</div>${skill.description ? `<div class="item-desc">${escapeHtml(skill.description)}</div>` : ''}`).join('')}
           ${(row.mods || []).map((mod) => `<div class="item-mod ${escapeHtml(mod.kind || 'explicit')}">${escapeHtml(mod.text || '')}</div>`).join('')}
         </article>`).join('');
     }
@@ -1917,6 +1961,12 @@
     return template.replace('{shown}', String(shown)).replace('{total}', String(total));
   }
 
+  function renderSkillTab(tab, fallbackName) {
+    const props = (tab.properties || []).map((row) => `<div class="item-prop">${escapeHtml((row.name ? row.name + ': ' : '') + ((row.values || []).join(', ')))}</div>`).join('');
+    const stats = (tab.stats || []).map((line) => `<div class="item-mod skill">${escapeHtml(line)}</div>`).join('');
+    return `<div class="item-prop">${escapeHtml(tab.name || fallbackName || 'Skill')}</div>${props}${tab.descr_text ? `<div class="item-desc">${escapeHtml(tab.descr_text)}</div>` : ''}${stats}`;
+  }
+
   function renderItemMain(layout, main) {
     const parts = [];
     if (main.unidentified) {
@@ -1937,6 +1987,10 @@
         `<div class="item-mod ${escapeHtml(group.kind || 'explicit')}">${escapeHtml(line)}</div>`
       )).join('') + '</div>');
     });
+    (main.granted_skills || []).forEach((skill) => {
+      const tabs = (skill.gem_tabs || []).map((tab) => `<div class="item-skill-tab">${renderSkillTab(tab, skill.name || 'Skill')}</div>`).join('');
+      parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-mod skill">${escapeHtml(skill.text || skill.name || '')}</div>${skill.description ? `<div class="item-desc">${escapeHtml(skill.description)}</div>` : ''}${tabs}</div>`);
+    });
     if (main.description) {
       parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-desc">${escapeHtml(main.description)}</div>${main.usage ? `<div class="item-usage">${escapeHtml(main.usage)}</div>` : ''}</div>`);
     } else if (main.usage) {
@@ -1946,8 +2000,7 @@
       parts.push(`<div class="item-section left"><div class="item-usage">${escapeHtml(main.secondary)}</div></div>`);
     }
     (main.gem_tabs || []).forEach((tab) => {
-      const props = (tab.properties || []).map((row) => `<div class="item-prop">${escapeHtml((row.name ? row.name + ': ' : '') + ((row.values || []).join(', ')))}</div>`).join('');
-      parts.push(`<div class="item-sep"></div><div class="item-section left"><div class="item-prop">${escapeHtml(tab.name || 'Gem')}</div>${props}${tab.descr_text ? `<div class="item-desc">${escapeHtml(tab.descr_text)}</div>` : ''}</div>`);
+      parts.push(`<div class="item-sep"></div><div class="item-section left">${renderSkillTab(tab, 'Gem')}</div>`);
     });
     if ((main.flavour || []).length) {
       parts.push('<div class="item-sep"></div><div class="item-flavour">' + main.flavour.map((line) => escapeHtml(line)).join('<br>') + '</div>');

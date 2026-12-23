@@ -565,7 +565,7 @@ body.readme-open, body.item-popup-open { overflow: hidden; }
   flex: 0 0 auto; color: var(--gold); font-size: 13px; font-weight: 700;
 }
 .price-check-listed img { width: 22px; height: 22px; object-fit: contain; }
-.price-check-hit .item-prop, .price-check-hit .item-mod, .price-check-hit .muted-line {
+.price-check-hit .item-prop, .price-check-hit .item-mod, .price-check-hit .item-desc, .price-check-hit .muted-line {
   text-align: left; font-size: 12px;
 }
 .item-variant-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
@@ -610,6 +610,8 @@ body.readme-open, body.item-popup-open { overflow: hidden; }
 .item-mod.fractured { color: #a29162; }
 .item-mod.crafted { color: #b4b4ff; }
 .item-mod.desecrated { color: #aad372; }
+.item-mod.skill { color: #d4b36a; }
+.item-skill-tab { margin-top: 6px; }
 .item-flag { color: #d20000; font-size: 13px; }
 .item-flavour { color: #af6025; font-style: italic; font-size: 13px; line-height: 1.4; padding: 4px 18px 8px; text-align: center; }
 .item-desc { color: #ddd; font-size: 13px; line-height: 1.45; text-align: left; padding: 4px 4px 0; }
@@ -621,7 +623,14 @@ body.readme-open, body.item-popup-open { overflow: hidden; }
 .item-rarity-unique h2, .item-rarity-unique .item-type { color: #af6025; }
 .item-rarity-gem h2, .item-rarity-gem .item-type { color: #1ba29b; }
 .item-rarity-currency h2, .item-rarity-currency .item-type { color: #aa9e82; }
-.item-actions { display: flex; justify-content: center; gap: 8px; padding: 8px 12px 10px; }
+.item-actions { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 8px 12px 10px; }
+.item-price-check-cancel {
+  align-self: stretch;
+  min-width: 34px;
+  padding: 6px 10px;
+  font-size: 18px;
+  line-height: 1;
+}
 .item-details {
   border-top: 1px solid #2c2c2c; background: #121212;
 }

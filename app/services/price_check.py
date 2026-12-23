@@ -95,6 +95,18 @@ def price_check_filters(item):
                 checked=True,
                 source_key=key,
             ))
+    for index, skill in enumerate(item.get('granted_skills') or []):
+        text = _readable((skill or {}).get('text') if isinstance(skill, dict) else skill)
+        if not text:
+            continue
+        rows.append(_filter_row(
+            f'granted_skills:{index}',
+            'skill',
+            text,
+            _first_number(text),
+            checked=False,
+            source_key='granted_skills',
+        ))
     return rows
 
 
@@ -268,7 +280,24 @@ def _result_row(item):
         'ilvl': item.get('ilvl'),
         'properties': properties,
         'mods': mods,
+        'granted_skills': _granted_skill_rows(item),
     }
+
+
+def _granted_skill_rows(item):
+    """Return granted skill lines for a price-check result card."""
+    rows = []
+    for skill in item.get('granted_skills') or []:
+        if isinstance(skill, dict):
+            text = _readable(skill.get('text'))
+            description = _readable(skill.get('description'))
+        else:
+            text = _readable(skill)
+            description = ''
+        if not text:
+            continue
+        rows.append({'text': text, 'description': description})
+    return rows
 
 
 def _currency_icon(currency):

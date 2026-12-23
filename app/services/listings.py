@@ -13,6 +13,7 @@ from app.services.http_client import (
 )
 from app.services import store
 from app.services.ignore import item_ignored, load_rules, strip_ignored_items, uncut_gem_level
+from app.services.trade_items import catalog_category
 
 TRADE_SEARCH = 'https://www.pathofexile.com/api/trade2/search/poe2/'
 TRADE_FETCH = 'https://www.pathofexile.com/api/trade2/fetch/'
@@ -736,7 +737,10 @@ def _normalize_item(row):
         'indexed': listing.get('indexed'),
         'frame_type': item.get('frameType'),
         'corrupted': bool(item.get('corrupted')),
-        'category': extras.get('category') or '',
+        'category': extras.get('category') or catalog_category({
+            'base_type': base_type,
+            'type_line': type_line,
+        }) or '',
         'quality': extras.get('quality'),
         'gem_level': extras.get('gem_level'),
         'gem_sockets': extras.get('gem_sockets'),
@@ -754,9 +758,9 @@ def listing_needs_details(item):
     """Return True when a stored listing is missing popup display metadata."""
     if not item:
         return False
-    if item.get('detail_ready'):
-        return False
-    return True
+    if not item.get('detail_ready'):
+        return True
+    return 'granted_skills' not in item
 
 
 def _item_display_fields(item):
@@ -779,6 +783,7 @@ def _item_display_fields(item):
         'sec_descr_text': _plain_text(item.get('secDescrText')),
         'sockets': _plain_sockets(item.get('sockets')),
         'gem_tabs': _plain_gem_tabs(item.get('gemTabs')),
+        'granted_skills': _plain_granted_skills(item),
         'max_stack': item.get('maxStackSize'),
         'inventory_w': item.get('w'),
         'inventory_h': item.get('h'),
@@ -837,15 +842,97 @@ def _plain_sockets(rows):
     return sockets
 
 
+def _plain_granted_skills(item):
+    """Keep granted skill lines and the matching skill text from a trade item."""
+    item = item or {}
+    socketed = [row for row in (item.get('socketedItems') or []) if isinstance(row, dict)]
+    skills = []
+    for row in item.get('grantedSkills') or []:
+        if not isinstance(row, dict):
+            name = _plain_text(row)
+            if name:
+                skills.append({'text': name, 'name': name, 'level': None, 'icon': '', 'description': '', 'gem_tabs': []})
+            continue
+        label = _plain_text(row.get('name'))
+        values = []
+        for value in row.get('values') or []:
+            if isinstance(value, (list, tuple)) and value:
+                text = _plain_text(value[0])
+            else:
+                text = _plain_text(value)
+            if text:
+                values.append(text)
+        grant = ', '.join(values)
+        text = f'{label}: {grant}' if label and grant else (label or grant)
+        if not text:
+            continue
+        skill_name, level = _granted_skill_identity(grant)
+        detail = _granted_skill_detail(socketed, skill_name)
+        skills.append({
+            'text': text,
+            'name': skill_name or grant or label,
+            'level': level,
+            'icon': row.get('icon') or '',
+            'description': detail.get('description') or '',
+            'gem_tabs': detail.get('gem_tabs') or [],
+        })
+    return skills
+
+
+def _granted_skill_identity(grant):
+    """Read the skill name and level from a Grants Skill value."""
+    text = str(grant or '').strip()
+    match = re.match(r'level\s+(\d+)\s+(.+)$', text, re.IGNORECASE)
+    if match:
+        return match.group(2).strip(), int(match.group(1))
+    return text, None
+
+
+def _granted_skill_detail(socketed, skill_name):
+    """Return stored skill text for a granted skill when the trade payload includes it."""
+    wanted = str(skill_name or '').strip().lower()
+    if not wanted:
+        return {}
+    for row in socketed or []:
+        names = {
+            str(row.get('typeLine') or '').strip().lower(),
+            str(row.get('baseType') or '').strip().lower(),
+            str(row.get('name') or '').strip().lower(),
+        }
+        if wanted not in names:
+            continue
+        description = _plain_text(row.get('secDescrText') or '')
+        if not description:
+            descr = _plain_text(row.get('descrText') or '')
+            if descr and 'skills panel' not in descr.lower():
+                description = descr
+        return {
+            'description': description,
+            'gem_tabs': _plain_gem_tabs(row.get('gemTabs')),
+        }
+    return {}
+
+
 def _plain_gem_tabs(rows):
     tabs = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
+        page_properties = []
+        stats = []
+        for page in row.get('pages') or []:
+            if not isinstance(page, dict):
+                continue
+            page_properties.extend(_plain_stat_lines(page.get('properties')))
+            for stat in page.get('stats') or []:
+                text = _plain_text(stat)
+                if text:
+                    stats.append(text)
         tabs.append({
             'name': _plain_text(row.get('name')),
-            'properties': _plain_stat_lines(row.get('properties')),
+            'properties': _plain_stat_lines(row.get('properties')) + page_properties,
             'descr_text': _plain_text(row.get('descrText') or row.get('secDescrText')),
+            'stats': stats,
         })
     return tabs
 
