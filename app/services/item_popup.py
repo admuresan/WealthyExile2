@@ -93,6 +93,12 @@ class _TextExtractor(HTMLParser):
         return [line for line in lines if line]
 
 
+def resolve_listing_item(source, item):
+    """Return the stored listing for a popup or price-check click, fetching details if needed."""
+    resolved = _resolve_item(source, dict(item or {}))
+    return _maybe_enrich_listing(resolved)
+
+
 def build_item_popup(source, item):
     """Return a popup payload for one clicked stash, snapshot, prices, or unpriced row."""
     source = str(source or '').strip().lower() or 'stash'
@@ -176,6 +182,9 @@ def _build_single_popup(source, item, enrich=True):
         'poedb_url': poedb.get('url') if poedb.get('ok') else '',
         'poedb_label': 'poedb info',
         'needs_details': _popup_needs_details(resolved),
+        'price_check': {
+            'filters': _price_check_filters(resolved),
+        },
     }
     return popup
 
@@ -691,6 +700,11 @@ def _details_for(layout, item, poedb):
     if extra_rows:
         sections.append({'title': 'More metadata', 'rows': extra_rows})
     return sections
+
+
+def _price_check_filters(item):
+    from app.services.price_check import price_check_filters
+    return price_check_filters(item)
 
 
 def _main_labels(layout):

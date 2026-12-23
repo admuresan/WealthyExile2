@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from app.services import store
-from app.services.ignore import strip_ignored_items
+from app.services.ignore import CATEGORY_LABELS, infer_category, strip_ignored_items
 from app.services.listings import fill_listed_price
 from app.services.snapshots import record_snapshot
 
@@ -202,6 +202,7 @@ def match_current(snapshot=True, kind='listings'):
     priced.sort(key=lambda row: row.get('total_divine') or 0, reverse=True)
     unpriced.sort(key=lambda row: (row.get('tab') or '', row.get('display_name') or ''))
     tabs = _tab_totals(priced, unpriced)
+    categories = _category_totals(priced, unpriced)
     totals = _wealth_totals(priced, unpriced, rates)
     payload = {
         'matched_at': store.now_iso(),
@@ -212,6 +213,7 @@ def match_current(snapshot=True, kind='listings'):
         'priced': priced,
         'unpriced': unpriced,
         'tabs': tabs,
+        'categories': categories,
         'totals': totals,
         'rates': rates,
     }
@@ -279,6 +281,7 @@ def _price_item(item, catalog, manuals, overrides, rates):
             row['unit_divine'] = unit
             row['total_divine'] = unit * (item.get('stack') or 1)
             row['price_source'] = 'manual'
+            _attach_category(row)
             return row
 
     match = _find_price(item, catalog)
@@ -294,6 +297,7 @@ def _price_item(item, catalog, manuals, overrides, rates):
         row['ninja_name'] = match.get('name')
         if match.get('icon') and not row.get('icon'):
             row['icon'] = match.get('icon')
+    _attach_category(row)
     return row
 
 
@@ -381,12 +385,46 @@ def _item_if_sold(item):
     return float(item.get('total_divine') or 0)
 
 
-def _tab_totals(priced, unpriced):
-    tabs = {}
+def _attach_category(row):
+    """Store the trade category id and label used by the stash breakdown."""
+    category = infer_category(row) or 'other'
+    row['category'] = category
+    row['category_label'] = category_label(category)
+    return row
+
+
+def category_label(category):
+    """Return a readable label for a trade category id."""
+    key = str(category or '').strip() or 'other'
+    if key == 'other':
+        return 'Other'
+    label = CATEGORY_LABELS.get(key) or key.replace('.', ' / ').replace('_', ' ')
+    if label.lower().startswith('any '):
+        label = label[4:]
+    return label or 'Other'
+
+
+def categories_are_stale(listings, matched):
+    """Return True when stored match rows need a category rematch."""
+    if not (matched or {}).get('categories'):
+        return True
+    matched_rows = {}
+    for row in ((matched or {}).get('priced') or []) + ((matched or {}).get('unpriced') or []):
+        matched_rows[item_key(row)] = row.get('category') or 'other'
+    for item in (listings or {}).get('items') or []:
+        inferred = infer_category(item) or 'other'
+        if matched_rows.get(item_key(item)) != inferred:
+            return True
+    return False
+
+
+def _group_totals(priced, unpriced, key_fn, name_fn):
+    groups = {}
     for item in priced + unpriced:
-        name = item.get('tab') or 'Unknown'
-        tabs.setdefault(name, {
-            'name': name,
+        key = key_fn(item)
+        groups.setdefault(key, {
+            'id': key,
+            'name': name_fn(item, key),
             'count': 0,
             'priced': 0,
             'unpriced': 0,
@@ -394,17 +432,35 @@ def _tab_totals(priced, unpriced):
             'listed_divine': 0.0,
             'theoretical_divine': 0.0,
         })
-        tabs[name]['count'] += 1
+        groups[key]['count'] += 1
         listed = item.get('listed_divine')
         if listed is not None:
-            tabs[name]['listed_divine'] += float(listed)
-        tabs[name]['theoretical_divine'] += _item_if_sold(item)
+            groups[key]['listed_divine'] += float(listed)
+        groups[key]['theoretical_divine'] += _item_if_sold(item)
         if item.get('total_divine') is None:
-            tabs[name]['unpriced'] += 1
+            groups[key]['unpriced'] += 1
         else:
-            tabs[name]['priced'] += 1
-            tabs[name]['total_divine'] += float(item['total_divine'])
-    return sorted(tabs.values(), key=lambda row: row['total_divine'], reverse=True)
+            groups[key]['priced'] += 1
+            groups[key]['total_divine'] += float(item['total_divine'])
+    return sorted(groups.values(), key=lambda row: row['total_divine'], reverse=True)
+
+
+def _tab_totals(priced, unpriced):
+    return _group_totals(
+        priced,
+        unpriced,
+        lambda item: item.get('tab') or 'Unknown',
+        lambda item, key: key,
+    )
+
+
+def _category_totals(priced, unpriced):
+    return _group_totals(
+        priced,
+        unpriced,
+        lambda item: item.get('category') or infer_category(item) or 'other',
+        lambda item, key: item.get('category_label') or category_label(key),
+    )
 
 
 def _wealth_totals(priced, unpriced, rates):

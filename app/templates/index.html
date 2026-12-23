@@ -128,11 +128,12 @@
             </div>
           </div>
         </article>
-        <article class="panel breakdown-panel">
+        <article class="panel breakdown-panel" id="breakdown-panel">
           <div class="panel-head">
             <h2>{{ content.breakdown }}</h2>
           </div>
           <ul id="breakdown-list" class="breakdown-list"></ul>
+          <button type="button" id="breakdown-resize" class="chart-resize" aria-label="{{ content.breakdown_resize_help }}" title="{{ content.breakdown_resize_help }}"></button>
         </article>
       </div>
 
@@ -343,6 +344,7 @@
     <div id="item-popup-backdrop" class="item-popup-backdrop"></div>
     <article class="item-popup-panel" role="dialog" aria-labelledby="item-popup-title" aria-modal="true">
       <div id="item-popup-body" class="item-popup-body"></div>
+      <aside id="price-check-results" class="price-check-panel hidden" aria-labelledby="price-check-title"></aside>
     </article>
   </div>
   <div id="readme-root" class="readme-root hidden">

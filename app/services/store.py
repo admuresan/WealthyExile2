@@ -39,6 +39,8 @@ DEFAULT_SETTINGS = {
     'chart_height': None,
     'rate_width': None,
     'rate_height': None,
+    'breakdown_width': None,
+    'breakdown_height': None,
     'ignore_rules': DEFAULT_IGNORE_RULES,
     'price_refresh_hours': DEFAULT_PRICE_REFRESH_HOURS,
 }
@@ -52,6 +54,10 @@ RATE_WIDTH_MIN = 280
 RATE_WIDTH_MAX = 900
 RATE_HEIGHT_MIN = 200
 RATE_HEIGHT_MAX = 700
+BREAKDOWN_WIDTH_MIN = 200
+BREAKDOWN_WIDTH_MAX = 1600
+BREAKDOWN_HEIGHT_MIN = 120
+BREAKDOWN_HEIGHT_MAX = 900
 
 CACHE_FILES = (
     'settings.json',
@@ -63,6 +69,7 @@ CACHE_FILES = (
     'matched.json',
     'snapshots.json',
     'trade_filters.json',
+    'trade_stats.json',
     'rate_limit.json',
     'poedb.json',
     'price_refresh.json',
@@ -230,6 +237,8 @@ def load_settings():
         merged['chart_height'] = _chart_dim(data.get('chart_height'), CHART_HEIGHT_MIN, CHART_HEIGHT_MAX)
         merged['rate_width'] = _chart_dim(data.get('rate_width'), RATE_WIDTH_MIN, RATE_WIDTH_MAX)
         merged['rate_height'] = _chart_dim(data.get('rate_height'), RATE_HEIGHT_MIN, RATE_HEIGHT_MAX)
+        merged['breakdown_width'] = _chart_dim(data.get('breakdown_width'), BREAKDOWN_WIDTH_MIN, BREAKDOWN_WIDTH_MAX)
+        merged['breakdown_height'] = _chart_dim(data.get('breakdown_height'), BREAKDOWN_HEIGHT_MIN, BREAKDOWN_HEIGHT_MAX)
         if isinstance(data.get('ignore_rules'), list):
             merged['ignore_rules'] = data.get('ignore_rules')
         if 'price_refresh_hours' in data:
@@ -263,6 +272,8 @@ def save_settings(account, league, price_refresh_hours=None):
         'chart_height': current.get('chart_height'),
         'rate_width': current.get('rate_width'),
         'rate_height': current.get('rate_height'),
+        'breakdown_width': current.get('breakdown_width'),
+        'breakdown_height': current.get('breakdown_height'),
         'ignore_rules': current.get('ignore_rules') if isinstance(current.get('ignore_rules'), list) else default_ignore_rules(),
         'price_refresh_hours': hours,
     }
@@ -333,6 +344,19 @@ def save_rate_size(width, height):
         raise ValueError('Rates size must be a width of 280-900 and a height of 200-700')
     current['rate_width'] = rate_width
     current['rate_height'] = rate_height
+    write_json('settings.json', current)
+    return current
+
+
+def save_breakdown_size(width, height):
+    """Remember the stash breakdown size."""
+    current = load_settings()
+    breakdown_width = _chart_dim(width, BREAKDOWN_WIDTH_MIN, BREAKDOWN_WIDTH_MAX)
+    breakdown_height = _chart_dim(height, BREAKDOWN_HEIGHT_MIN, BREAKDOWN_HEIGHT_MAX)
+    if breakdown_width is None or breakdown_height is None:
+        raise ValueError('Breakdown size must be a width of 200-1600 and a height of 120-900')
+    current['breakdown_width'] = breakdown_width
+    current['breakdown_height'] = breakdown_height
     write_json('settings.json', current)
     return current
 

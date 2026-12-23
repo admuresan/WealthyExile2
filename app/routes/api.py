@@ -7,8 +7,9 @@ from app.services import store
 from app.services.http_client import HttpError
 from app.services.ignore import apply_ignore_to_listings, filter_catalog
 from app.services.item_popup import build_item_popup
+from app.services.price_check import run_price_check
 from app.services.listings import list_leagues as trade_leagues
-from app.services.matcher import catalog_rows, match_current, set_manual_price, set_price_override
+from app.services.matcher import catalog_rows, categories_are_stale, match_current, set_manual_price, set_price_override
 from app.services.scan_job import job_status, request_stop, reset_job, start_refresh, start_scan
 from app.services.price_scheduler import scheduler_status
 from app.services.prices import list_leagues as ninja_leagues
@@ -199,6 +200,16 @@ def rate_size():
         return _error(exc)
 
 
+@bp.route('/breakdown-size', methods=['POST'])
+def breakdown_size():
+    payload = request.get_json(silent=True) or {}
+    try:
+        settings = store.save_breakdown_size(payload.get('width'), payload.get('height'))
+        return jsonify({'ok': True, 'settings': settings})
+    except ValueError as exc:
+        return _error(exc)
+
+
 @bp.route('/scan-listings', methods=['POST'])
 def scan_listings():
     settings = store.load_settings()
@@ -296,6 +307,23 @@ def item_popup():
         return _error(exc, 502)
 
 
+@bp.route('/price-check', methods=['POST'])
+def price_check():
+    payload = _payload()
+    try:
+        result = run_price_check(
+            payload.get('source'),
+            payload.get('item'),
+            payload.get('filters'),
+            search=payload.get('search', True) is not False,
+        )
+        return jsonify({'ok': True, **result})
+    except (ValueError, TypeError) as exc:
+        return _error(exc)
+    except HttpError as exc:
+        return _error(exc, 502)
+
+
 @bp.route('/manual-price', methods=['POST'])
 def manual_price():
     payload = request.get_json(silent=True) or {}
@@ -369,6 +397,8 @@ def _maybe_rematch():
         return matched
     if prices.get('refreshed_at') and prices.get('refreshed_at') != matched.get('prices_refreshed_at'):
         return match_current(kind='prices')
+    if categories_are_stale(listings, matched):
+        return match_current(snapshot=False)
     return matched
 
 

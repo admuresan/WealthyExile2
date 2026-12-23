@@ -140,6 +140,88 @@ TYPE_HINTS = (
     ('breachstone', 'map.breachstone'),
     ('logbook', 'map.logbook'),
     ('omen of ', 'currency.omen'),
+    ('audience with the king', 'map.bosskey'),
+    ('deadly fate', 'map.bosskey'),
+    ('crisis fragment', 'map.fragment'),
+    ('breach splinter', 'currency'),
+    ('wombgift', 'currency'),
+    ('scarlet hide', 'currency'),
+    ('incurable hide', 'currency'),
+    ('undying hide', 'currency'),
+    ("'s saga", 'map.fragment'),
+    ("'s crest of the", 'map.fragment'),
+)
+
+JEWEL_BASES = {
+    'ruby', 'emerald', 'sapphire', 'diamond',
+    'time-lost ruby', 'time-lost emerald', 'time-lost sapphire', 'time-lost diamond',
+}
+
+BASE_SUFFIX_HINTS = (
+    ('quarterstaff', 'weapon.warstaff'),
+    ('crossbow', 'weapon.crossbow'),
+    ('tower shield', 'armour.towershield'),
+    ('crest shield', 'armour.crestshield'),
+    ('buckler', 'armour.buckler'),
+    ('targe', 'armour.targe'),
+    ('shield', 'armour.shield'),
+    ('focus', 'armour.focus'),
+    ('amulet', 'accessory.amulet'),
+    ('belt', 'accessory.belt'),
+    ('ring', 'accessory.ring'),
+    ('charm', 'flask.charm'),
+    ('talisman', 'weapon.talisman'),
+    ('sceptre', 'weapon.sceptre'),
+    ('wand', 'weapon.wand'),
+    ('staff', 'weapon.staff'),
+    ('bow', 'weapon.bow'),
+    ('trap', 'weapon.trap'),
+    ('spear', 'weapon.spear'),
+    ('flail', 'weapon.flail'),
+    ('dagger', 'weapon.dagger'),
+    ('claw', 'weapon.claw'),
+    ('longsword', 'weapon'),
+    ('greatsword', 'weapon'),
+    ('broadsword', 'weapon'),
+    ('sword', 'weapon'),
+    ('blade', 'weapon'),
+    ('axe', 'weapon'),
+    ('mace', 'weapon'),
+    ('greathelm', 'armour.helmet'),
+    ('helmet', 'armour.helmet'),
+    ('helm', 'armour.helmet'),
+    ('tiara', 'armour.helmet'),
+    ('crown', 'armour.helmet'),
+    ('mask', 'armour.helmet'),
+    ('hood', 'armour.helmet'),
+    ('circlet', 'armour.helmet'),
+    ('boots', 'armour.boots'),
+    ('shoes', 'armour.boots'),
+    ('sabatons', 'armour.boots'),
+    ('greaves', 'armour.boots'),
+    ('slippers', 'armour.boots'),
+    ('leggings', 'armour.boots'),
+    ('gloves', 'armour.gloves'),
+    ('mitts', 'armour.gloves'),
+    ('wraps', 'armour.gloves'),
+    ('gauntlets', 'armour.gloves'),
+    ('cuirass', 'armour.chest'),
+    ('vestments', 'armour.chest'),
+    ('jacket', 'armour.chest'),
+    ('mantle', 'armour.chest'),
+    ('garb', 'armour.chest'),
+    ('coat', 'armour.chest'),
+    ('armour', 'armour.chest'),
+    ('mail', 'armour.chest'),
+    ('hide', 'armour.chest'),
+    ('plate', 'armour.chest'),
+    ('robe', 'armour.chest'),
+    ('raiment', 'armour.chest'),
+    ('regalia', 'armour.chest'),
+    ('life flask', 'flask.life'),
+    ('mana flask', 'flask.mana'),
+    ('flask', 'flask'),
+    ('quiver', 'armour.quiver'),
 )
 
 
@@ -380,6 +462,33 @@ def infer_category(item):
             return category
     if frame == 5:
         return 'currency'
+    inferred = _category_from_base(item)
+    if inferred:
+        return inferred
+    return ''
+
+
+def _base_name(item):
+    """Return the item base type used for category inference."""
+    item = item or {}
+    return str(item.get('base_type') or item.get('baseType') or item.get('type_line') or item.get('typeLine') or '').strip().lower()
+
+
+def _base_has_suffix(base, suffix):
+    """Return True when a base type is or ends with a category word."""
+    return base == suffix or base.endswith(' ' + suffix)
+
+
+def _category_from_base(item):
+    """Infer a trade category from the item base type."""
+    base = _base_name(item)
+    if not base:
+        return ''
+    if base in JEWEL_BASES:
+        return 'jewel'
+    for suffix, category in BASE_SUFFIX_HINTS:
+        if _base_has_suffix(base, suffix):
+            return category
     return ''
 
 

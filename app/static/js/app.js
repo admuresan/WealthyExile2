@@ -6,7 +6,7 @@
   let scanActivityText = '';
   let scanActivityTimer = null;
   const state = {
-    matched: { priced: [], unpriced: [], tabs: [], totals: {} },
+    matched: { priced: [], unpriced: [], tabs: [], categories: [], totals: {} },
     priceCatalog: { rows: [], categories: [] },
     snapshots: [],
     wealth: [],
@@ -14,6 +14,7 @@
     knownTabs: new Set(),
     tabFilterReady: false,
     selectedCategory: '',
+    stashCategory: '',
     stashRows: [],
     priceRows: [],
     unpricedRows: [],
@@ -27,6 +28,8 @@
     chartHeight: null,
     rateWidth: null,
     rateHeight: null,
+    breakdownWidth: null,
+    breakdownHeight: null,
     rates: {},
     pricesRefreshedAt: null,
     cache: null,
@@ -556,6 +559,7 @@
       if ($('display-currency')) $('display-currency').value = state.displayCurrency;
       applyChartSize(payload.settings);
       applyRateSize(payload.settings);
+      applyBreakdownSize(payload.settings);
       state.ignoreRules = Array.isArray(payload.settings.ignore_rules) ? payload.settings.ignore_rules : [];
       if ($('price-refresh-hours')) {
         $('price-refresh-hours').value = payload.settings.price_refresh_hours || 6;
@@ -580,15 +584,11 @@
 
   function applyChartSize(settings) {
     const frame = $('chart-frame');
-    const hero = document.querySelector('#view-stash .hero');
     if (!frame) return;
-    const width = Number(settings && settings.chart_width);
     const height = Number(settings && settings.chart_height);
-    state.chartWidth = width > 0 ? width : null;
     state.chartHeight = height > 0 ? height : null;
-    frame.style.width = state.chartWidth ? state.chartWidth + 'px' : '';
+    frame.style.width = '';
     frame.style.height = state.chartHeight ? state.chartHeight + 'px' : '';
-    if (hero) hero.classList.toggle('chart-sized', !!state.chartWidth);
     syncDefaultChartHeight();
   }
 
@@ -615,15 +615,12 @@
   async function saveChartSize() {
     const size = currentChartSize();
     if (!size) return;
-    state.chartWidth = size.width;
     state.chartHeight = size.height;
-    const hero = document.querySelector('#view-stash .hero');
-    if (hero) hero.classList.add('chart-sized');
     try {
       const data = await api('/api/chart-size', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(size),
+        body: JSON.stringify({ width: size.width, height: size.height }),
       });
       if (data.settings) applyChartSize(data.settings);
       window.drawWealthChart($('wealth-chart'), state.wealth);
@@ -656,10 +653,13 @@
   function renderRateRef() {
     const el = $('rate-ref');
     if (!el) return;
-    const header = RATE_CURRENCIES.map(([, key, fallback]) => `<th>${escapeHtml(content[key] || fallback)}</th>`).join('');
-    const body = RATE_CURRENCIES.map(([rowId, rowKey, rowFallback], rowIndex) => {
+    const rowCurrencies = RATE_CURRENCIES.slice(0, -1);
+    const colCurrencies = RATE_CURRENCIES.slice(1);
+    const header = colCurrencies.map(([, key, fallback]) => `<th>${escapeHtml(content[key] || fallback)}</th>`).join('');
+    const body = rowCurrencies.map(([rowId, rowKey, rowFallback], rowIndex) => {
       const rowRate = currencyRate(rowId);
-      const cells = RATE_CURRENCIES.map(([colId], colIndex) => {
+      const cells = colCurrencies.map(([colId], colOffset) => {
+        const colIndex = colOffset + 1;
         const attrs = ` data-row="${rowIndex}" data-col="${colIndex}"`;
         if (colIndex <= rowIndex) return `<td${attrs}></td>`;
         const colRate = currencyRate(colId);
@@ -668,6 +668,9 @@
       }).join('');
       return `<tr><th>${escapeHtml(content[rowKey] || rowFallback)}</th>${cells}</tr>`;
     }).join('');
+    const frame = $('rate-frame');
+    const handle = $('rate-resize');
+    if (handle && frame && handle.parentElement !== frame) frame.appendChild(handle);
     el.innerHTML = `
       <span>${escapeHtml(content.rate_ref || 'Rates')}</span>
       <table>
@@ -679,6 +682,14 @@
         </thead>
         <tbody>${body}</tbody>
       </table>`;
+    const table = el.querySelector('table');
+    if (table) {
+      const wrap = document.createElement('div');
+      wrap.className = 'rate-table-wrap';
+      table.replaceWith(wrap);
+      wrap.appendChild(table);
+      if (handle) wrap.appendChild(handle);
+    }
     bindRateHover(el);
     applyRateSize();
     fitRateText();
@@ -829,11 +840,162 @@
     $('account-chip').textContent = $('account').value;
     const list = $('breakdown-list');
     list.innerHTML = '';
-    (state.matched.tabs || []).forEach((tab, index) => {
+    breakdownCategories().forEach((category) => {
       const li = document.createElement('li');
-      li.innerHTML = `<span><i class="tab-pill" style="background:${TAB_COLORS[index % TAB_COLORS.length]}">${escapeHtml((tab.name || '?').slice(0, 2))}</i> ${escapeHtml(tab.name)}</span><b>${fmtWithListed(tab.total_divine, tabIfSold(tab))}</b>`;
+      const selected = state.stashCategory && state.stashCategory === category.id;
+      li.className = selected ? 'active' : '';
+      li.dataset.category = category.id || '';
+      const icon = category.id === 'other' ? '' : categoryIcon(category.id);
+      const iconHtml = category.id === 'other'
+        ? '<span class="breakdown-icon question" aria-hidden="true">?</span>'
+        : (icon
+          ? `<img class="breakdown-icon" src="${escapeHtml(icon)}" alt="">`
+          : '<span class="breakdown-icon fallback" aria-hidden="true"></span>');
+      li.innerHTML = `${iconHtml}<span class="breakdown-name">${escapeHtml(category.name || category.id || 'Other')}</span><b>${fmtWithListed(category.total_divine, tabIfSold(category))}</b>`;
+      li.addEventListener('click', () => {
+        state.stashCategory = state.stashCategory === category.id ? '' : (category.id || '');
+        renderWealth();
+        renderStash();
+      });
       list.appendChild(li);
     });
+  }
+
+  const BREAKDOWN_GROUPS = [
+    { id: 'currency.omen', name: 'Omen' },
+    { id: 'currency', name: 'Currency' },
+    { id: 'jewel', name: 'Jewel' },
+    { id: 'map.tablet', name: 'Tablet' },
+    { id: 'map.fragment', name: 'Map Fragment' },
+    { id: 'armour', name: 'Armour' },
+    { id: 'weapon', name: 'Weapon' },
+    { id: 'accessory', name: 'Jewelry' },
+    { id: 'flask', name: 'Flask' },
+    { id: 'gem', name: 'Gem' },
+  ];
+
+  function breakdownGroup(categoryId) {
+    const id = categoryId || 'other';
+    for (let index = 0; index < BREAKDOWN_GROUPS.length; index += 1) {
+      const group = BREAKDOWN_GROUPS[index];
+      if (group.id === 'currency') {
+        if (id === 'currency' || (id.startsWith('currency.') && id !== 'currency.omen' && !id.startsWith('currency.omen.'))) {
+          return { id: group.id, name: group.name };
+        }
+        continue;
+      }
+      if (group.id === 'map.fragment' && (id === 'map.bosskey' || id.startsWith('map.bosskey.'))) {
+        return { id: group.id, name: group.name };
+      }
+      if (id === group.id || id.startsWith(group.id + '.')) return { id: group.id, name: group.name };
+    }
+    return { id: 'other', name: 'Other' };
+  }
+
+  function categoryInGroup(rowCategory, selected) {
+    if (!selected) return true;
+    return breakdownGroup(rowCategory).id === selected;
+  }
+
+  function breakdownCategories() {
+    const groups = {};
+    (state.matched.categories || []).forEach((category) => {
+      const group = breakdownGroup(category.id);
+      const bucket = groups[group.id] || {
+        id: group.id,
+        name: group.name || category.name || group.id || 'Other',
+        count: 0,
+        total_divine: 0,
+        listed_divine: 0,
+        theoretical_divine: 0,
+      };
+      bucket.count += Number(category.count) || 0;
+      bucket.total_divine += Number(category.total_divine) || 0;
+      bucket.listed_divine += Number(category.listed_divine) || 0;
+      bucket.theoretical_divine += Number(category.theoretical_divine) || 0;
+      groups[group.id] = bucket;
+    });
+    return Object.keys(groups).map((key) => groups[key]).sort((left, right) => right.total_divine - left.total_divine);
+  }
+
+  const ARMOUR_ICON = 'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQXJtb3Vycy9Cb2R5QXJtb3Vycy9VbmlxdWVzL0Nsb2FrT2ZGbGFtZSIsInciOjIsImgiOjMsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/c3f662adf6/CloakOfFlame.png';
+
+  function categoryIcon(categoryId) {
+    if (categoryId === 'armour') return ARMOUR_ICON;
+    const rows = (state.matched.priced || []).concat(state.matched.unpriced || [])
+      .filter((row) => categoryInGroup(row.category, categoryId) && row.icon);
+    rows.sort((left, right) => {
+      const leftValue = Number(left.total_divine);
+      const rightValue = Number(right.total_divine);
+      const leftScore = Number.isFinite(leftValue) ? leftValue : (Number(left.listed_divine) || 0);
+      const rightScore = Number.isFinite(rightValue) ? rightValue : (Number(right.listed_divine) || 0);
+      return rightScore - leftScore;
+    });
+    return rows[0] ? rows[0].icon : '';
+  }
+
+  function heroElement() {
+    return document.querySelector('#view-stash .hero');
+  }
+
+  function applyHeroSplit() {
+    const hero = heroElement();
+    const panel = $('breakdown-panel');
+    if (!hero || !panel) return;
+    if (window.innerWidth <= 980 || !state.breakdownWidth) {
+      hero.style.gridTemplateColumns = '';
+      panel.style.width = '';
+      return;
+    }
+    const heroWidth = hero.getBoundingClientRect().width;
+    const gap = 8;
+    const minWealth = 320;
+    const minBreakdown = 200;
+    const maxBreakdown = Math.max(minBreakdown, heroWidth - gap - minWealth);
+    const width = Math.min(maxBreakdown, Math.max(minBreakdown, state.breakdownWidth));
+    hero.style.gridTemplateColumns = `minmax(0, 1fr) ${Math.round(width)}px`;
+    panel.style.width = '';
+  }
+
+  function applyBreakdownSize(settings) {
+    const panel = $('breakdown-panel');
+    if (!panel) return;
+    if (settings) {
+      const width = Number(settings.breakdown_width);
+      const height = Number(settings.breakdown_height);
+      state.breakdownWidth = width > 0 ? width : null;
+      state.breakdownHeight = height > 0 ? height : null;
+    }
+    panel.style.height = state.breakdownHeight ? state.breakdownHeight + 'px' : '';
+    applyHeroSplit();
+  }
+
+  function currentBreakdownSize() {
+    const panel = $('breakdown-panel');
+    if (!panel) return null;
+    const rect = panel.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+  }
+
+  async function saveBreakdownSize() {
+    const size = currentBreakdownSize();
+    if (!size) return;
+    state.breakdownWidth = size.width;
+    state.breakdownHeight = size.height;
+    applyHeroSplit();
+    try {
+      const data = await api('/api/breakdown-size', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(size),
+      });
+      if (data.settings) applyBreakdownSize(data.settings);
+    } catch (err) {
+      setStatus(err.message, false);
+    }
   }
 
   function syncTabSelection() {
@@ -970,22 +1132,31 @@
     return converted + 1e-9 >= filter.amount;
   }
 
+  function stashRowVisible(row, filter, unitMin) {
+    if (!state.selectedTabs.has(row.tab)) return false;
+    if (state.stashCategory && !categoryInGroup(row.category, state.stashCategory)) return false;
+    if (!meetsMinPrice(row.unit_divine, unitMin)) return false;
+    return !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter);
+  }
+
   function renderStash() {
     const filter = ($('stash-filter').value || '').toLowerCase();
     const unitMin = minPriceFilter('min-unit-price', 'min-unit-currency');
     const totalMin = minPriceFilter('min-total-price', 'min-total-currency');
-    const visible = (state.matched.priced || []).filter((row) => {
-      if (!state.selectedTabs.has(row.tab)) return false;
-      if (!meetsMinPrice(row.unit_divine, unitMin)) return false;
-      return !filter || (row.display_name || '').toLowerCase().includes(filter) || (row.tab || '').toLowerCase().includes(filter);
-    });
-    const rows = sortRows(combineDisplayRows(visible).filter((row) => meetsMinPrice(row.total_divine, totalMin)), state.sort.stash);
+    const pricedVisible = (state.matched.priced || []).filter((row) => stashRowVisible(row, filter, unitMin));
+    const unpricedVisible = (state.matched.unpriced || []).filter((row) => stashRowVisible(row, filter, unitMin));
+    const pricedRows = sortRows(combineDisplayRows(pricedVisible).filter((row) => meetsMinPrice(row.total_divine, totalMin)), state.sort.stash);
+    const unpricedRows = (unitMin || totalMin)
+      ? []
+      : sortRows(combineDisplayRows(unpricedVisible), state.sort.stash);
+    const rows = pricedRows.concat(unpricedRows);
     const body = $('stash-table').querySelector('tbody');
     body.innerHTML = '';
     state.stashRows = rows;
     rows.forEach((row, index) => {
+      const unpriced = row.unit_divine == null || row.unit_divine === '';
       const tr = document.createElement('tr');
-      tr.className = 'item-row';
+      tr.className = unpriced ? 'item-row unpriced-row' : 'item-row';
       tr.dataset.itemSource = 'stash';
       tr.dataset.itemIndex = String(index);
       tr.innerHTML = `
@@ -993,8 +1164,8 @@
         <td><span class="tab-pill" style="background:${tabColor((row.tabs && row.tabs[0]) || row.tab)}">${escapeHtml(row.tab || '')}</span></td>
         <td>${row.stack || 1}</td>
         <td>${fmtListedPrice(row)}</td>
-        <td>${fmtTriple(row.unit_divine, row)}</td>
-        <td>${fmtTotal(row.total_divine)}</td>`;
+        <td>${unpriced ? 'null' : fmtTriple(row.unit_divine, row)}</td>
+        <td>${unpriced ? 'null' : fmtTotal(row.total_divine)}</td>`;
       body.appendChild(tr);
     });
     $('stash-empty').classList.toggle('hidden', rows.length > 0);
@@ -1319,20 +1490,61 @@
     const root = $('item-popup-root');
     if (!root) return;
     root.classList.add('hidden');
+    root.classList.remove('price-check-open');
     document.body.classList.remove('item-popup-open');
+    priceCheckMode = false;
+    priceCheckBusy = false;
+    priceCheckResults = null;
+    priceCheckSelections = {};
+    itemPopupCurrent = null;
+    itemPopupItem = null;
+    const results = $('price-check-results');
+    if (results) {
+      results.classList.add('hidden');
+      results.innerHTML = '';
+    }
+  }
+
+  function closePriceCheckResults() {
+    priceCheckResults = null;
+    const results = $('price-check-results');
+    if (results) {
+      results.classList.add('hidden');
+      results.innerHTML = '';
+    }
+    const root = $('item-popup-root');
+    if (root) root.classList.remove('price-check-open');
   }
 
   let itemPopupSource = 'stash';
   let itemPopupMembers = [];
+  let itemPopupItem = null;
+  let itemPopupCurrent = null;
+  let itemPopupVariantIndex = 0;
+  let priceCheckMode = false;
+  let priceCheckBusy = false;
+  let priceCheckResults = null;
+  let priceCheckSelections = {};
 
   async function openItemPopup(source, row) {
     const root = $('item-popup-root');
     const body = $('item-popup-body');
     if (!root || !body) return;
     itemPopupSource = source;
+    itemPopupItem = row;
     itemPopupMembers = (row && row.members) || [];
+    priceCheckMode = false;
+    priceCheckBusy = false;
+    priceCheckResults = null;
+    priceCheckSelections = {};
     root.classList.remove('hidden');
+    root.classList.remove('price-check-open');
     document.body.classList.add('item-popup-open');
+    const results = $('price-check-results');
+    if (results) {
+      results.classList.add('hidden');
+      results.innerHTML = '';
+    }
     body.innerHTML = `<div class="item-popup-loading">${escapeHtml(content.item_popup_loading || 'Loading item…')}</div>`;
     try {
       const data = await api('/api/item-popup', {
@@ -1376,8 +1588,10 @@
   function renderItemPopup(popup, variantIndex) {
     const body = $('item-popup-body');
     if (!body) return;
+    itemPopupCurrent = popup;
     const variants = popup.variants || [];
     const index = Math.max(0, Math.min(Number(variantIndex) || 0, Math.max(variants.length - 1, 0)));
+    itemPopupVariantIndex = index;
     const current = variants.length ? variants[index] : popup;
     const rarity = current.rarity || 'normal';
     const main = current.main || {};
@@ -1390,10 +1604,10 @@
       </div>` : '';
     body.innerHTML = `
       ${tabs}
-      <article class="item-card item-rarity-${escapeHtml(rarity)}">
+      <article class="item-card item-rarity-${escapeHtml(rarity)}${priceCheckMode ? ' price-check-mode' : ''}">
         <header class="item-card-head">
           <div class="item-card-title">
-            <h2 id="item-popup-title">${escapeHtml(current.title || '')}</h2>
+            <h2 id="item-popup-title">${renderPriceCheckName(current)}</h2>
             ${current.subtitle ? `<div class="item-type">${escapeHtml(current.subtitle)}</div>` : ''}
           </div>
           <button type="button" class="item-card-close" id="item-popup-close" aria-label="${escapeHtml(content.item_popup_close || 'Close')}">×</button>
@@ -1409,31 +1623,298 @@
             ${main.stack ? `<div class="muted-line">Stack Size: ${escapeHtml(main.stack)}</div>` : ''}
           </div>
         </div>
-        ${renderItemMain(current.layout, main)}
+        ${priceCheckMode ? renderPriceCheckFilters(current) : renderItemMain(current.layout, main)}
         <div class="item-actions">
-          ${current.poedb_url ? `<a class="btn" href="${escapeHtml(current.poedb_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(current.poedb_label || content.item_poedb || 'poedb info')}</a>` : ''}
+          <button type="button" class="btn" id="item-price-check"${priceCheckBusy ? ' disabled' : ''}>${escapeHtml(priceCheckBusy ? (content.item_price_check_searching || 'Searching similar listings…') : (content.item_price_check || 'Price check'))}</button>
         </div>
         <section class="item-details" id="item-details">
-          <button type="button" class="item-details-toggle" id="item-details-toggle">${escapeHtml(content.item_details || 'Details')}</button>
+          <div class="item-details-head" id="item-details-toggle">
+            <span id="item-details-label">${escapeHtml(content.item_details || 'Details')}</span>
+            ${current.poedb_url ? `<a class="btn item-poedb" href="${escapeHtml(current.poedb_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(current.poedb_label || content.item_poedb || 'poedb info')}</a>` : ''}
+          </div>
           <div class="item-details-body">${renderItemDetails(current.details || [])}</div>
         </section>
       </article>`;
     body.querySelectorAll('.item-variant-tab').forEach((btn) => {
-      btn.addEventListener('click', () => showItemVariant(popup, Number(btn.dataset.variant) || 0));
+      btn.addEventListener('click', () => {
+        priceCheckMode = false;
+        priceCheckResults = null;
+        priceCheckSelections = {};
+        closePriceCheckResults();
+        showItemVariant(popup, Number(btn.dataset.variant) || 0);
+      });
     });
     const closeBtn = $('item-popup-close');
     if (closeBtn) closeBtn.addEventListener('click', closeItemPopup);
+    const priceBtn = $('item-price-check');
+    if (priceBtn) priceBtn.addEventListener('click', startPriceCheck);
+    bindPriceCheckFilters();
     const toggle = $('item-details-toggle');
     if (toggle) {
-      toggle.addEventListener('click', () => {
+      toggle.addEventListener('click', (event) => {
+        if (event.target.closest('.item-poedb')) return;
         const pane = $('item-details');
         if (!pane) return;
         pane.classList.toggle('open');
-        toggle.textContent = pane.classList.contains('open')
-          ? (content.item_details_hide || 'Hide details')
-          : (content.item_details || 'Details');
+        const label = $('item-details-label');
+        if (label) {
+          label.textContent = pane.classList.contains('open')
+            ? (content.item_details_hide || 'Hide details')
+            : (content.item_details || 'Details');
+        }
       });
     }
+    const poedbBtn = toggle && toggle.querySelector('.item-poedb');
+    if (poedbBtn) {
+      poedbBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+      });
+    }
+    renderPriceCheckResults();
+  }
+
+  function currentPopupItem() {
+    const variants = (itemPopupCurrent && itemPopupCurrent.variants) || [];
+    if (variants.length && itemPopupMembers[itemPopupVariantIndex]) {
+      return itemPopupMembers[itemPopupVariantIndex];
+    }
+    return itemPopupItem;
+  }
+
+  function currentPopupPayload() {
+    const popup = itemPopupCurrent || {};
+    const variants = popup.variants || [];
+    if (variants.length) return variants[itemPopupVariantIndex] || popup;
+    return popup;
+  }
+
+  function priceCheckFilterRows(popup) {
+    return (((popup || {}).price_check || {}).filters) || [];
+  }
+
+  function selectedPriceCheckFilters() {
+    return priceCheckFilterRows(currentPopupPayload()).map((row) => {
+      const saved = priceCheckSelections[row.id] || {};
+      return {
+        id: row.id,
+        kind: row.kind,
+        text: row.text,
+        checked: saved.checked != null ? !!saved.checked : !!row.checked,
+        min: saved.min != null ? saved.min : (row.min != null ? row.min : ''),
+        max: saved.max != null ? saved.max : (row.max != null ? row.max : ''),
+      };
+    });
+  }
+
+  function priceCheckNameFilter(popup) {
+    return selectedPriceCheckFilters().find((row) => row.id === 'name' || row.kind === 'name') || null;
+  }
+
+  function renderPriceCheckName(popup) {
+    const title = escapeHtml((popup && popup.title) || '');
+    const nameFilter = priceCheckMode ? priceCheckNameFilter(popup) : null;
+    if (!nameFilter) return title;
+    return `<label class="price-check-name"><input type="checkbox" data-filter-id="name" ${nameFilter.checked ? 'checked' : ''}><span>${title}</span></label>`;
+  }
+
+  function renderPriceCheckFilters(popup) {
+    const rows = selectedPriceCheckFilters().filter((row) => row.id !== 'name' && row.kind !== 'name');
+    if (!rows.length) {
+      return `<div class="item-section left"><div class="item-desc">${escapeHtml(content.item_popup_empty || 'No extra item text is stored for this row yet.')}</div></div>`;
+    }
+    return `<div class="item-sep"></div><div class="item-section left price-check-filters">${rows.map((row) => `
+      <label class="price-check-row">
+        <input type="checkbox" data-filter-id="${escapeHtml(row.id)}" ${row.checked ? 'checked' : ''}>
+        <span class="price-check-text item-mod ${escapeHtml(row.kind || 'explicit')}">${escapeHtml(row.text || '')}</span>
+        <input type="number" class="price-check-bound" data-filter-id="${escapeHtml(row.id)}" data-bound="min" placeholder="${escapeHtml(content.item_price_check_min || 'min')}" value="${row.min === '' || row.min == null ? '' : escapeHtml(row.min)}">
+        <input type="number" class="price-check-bound" data-filter-id="${escapeHtml(row.id)}" data-bound="max" placeholder="${escapeHtml(content.item_price_check_max || 'max')}" value="${row.max === '' || row.max == null ? '' : escapeHtml(row.max)}">
+      </label>`).join('')}</div>`;
+  }
+
+  function bindPriceCheckFilters() {
+    const body = $('item-popup-body');
+    if (!body || !priceCheckMode) return;
+    body.querySelectorAll('.price-check-row input, .price-check-name input').forEach((input) => {
+      input.addEventListener('change', rememberPriceCheckSelection);
+      input.addEventListener('input', rememberPriceCheckSelection);
+    });
+  }
+
+  function rememberPriceCheckSelection(event) {
+    const input = event.target;
+    const rowId = input.getAttribute('data-filter-id');
+    if (!rowId) return;
+    const current = priceCheckSelections[rowId] || {};
+    if (input.type === 'checkbox') current.checked = input.checked;
+    if (input.getAttribute('data-bound') === 'min') current.min = input.value;
+    if (input.getAttribute('data-bound') === 'max') current.max = input.value;
+    priceCheckSelections[rowId] = current;
+  }
+
+  function collectPriceCheckFilters() {
+    const body = $('item-popup-body');
+    const rows = selectedPriceCheckFilters();
+    if (!body) return rows;
+    return rows.map((row) => {
+      const box = body.querySelector(`input[type="checkbox"][data-filter-id="${cssEscape(row.id)}"]`);
+      const min = body.querySelector(`.price-check-bound[data-filter-id="${cssEscape(row.id)}"][data-bound="min"]`);
+      const max = body.querySelector(`.price-check-bound[data-filter-id="${cssEscape(row.id)}"][data-bound="max"]`);
+      return {
+        id: row.id,
+        kind: row.kind,
+        text: row.text,
+        checked: box ? box.checked : row.checked,
+        min: min ? min.value : row.min,
+        max: max ? max.value : row.max,
+      };
+    });
+  }
+
+  function priceCheckSiteIcon() {
+    return '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.2" y="4.4" width="8.6" height="8.6" fill="none" stroke="currentColor" stroke-width="1.4"></rect><path d="M8.2 2.6h5.2v5.2" fill="none" stroke="currentColor" stroke-width="1.4"></path><path d="M7.2 8.8 13.2 2.8" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>';
+  }
+
+  async function startPriceCheck() {
+    if (priceCheckBusy) return;
+    if (!priceCheckMode) {
+      priceCheckMode = true;
+      priceCheckSelections = {};
+      renderItemPopup(itemPopupCurrent || {}, itemPopupVariantIndex);
+      return;
+    }
+    await runPriceCheck(true);
+  }
+
+  async function openPriceCheckSite() {
+    if (!priceCheckMode || priceCheckBusy) return;
+    try {
+      const data = await api('/api/price-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: itemPopupSource,
+          item: currentPopupItem(),
+          filters: collectPriceCheckFilters(),
+          search: false,
+        }),
+      });
+      if (data.trade_url) window.open(data.trade_url, '_blank', 'noopener');
+    } catch (err) {
+      priceCheckResults = { error: err.message, results: [] };
+      renderPriceCheckResults();
+    }
+  }
+
+  async function runPriceCheck(search) {
+    priceCheckBusy = true;
+    const priceBtn = $('item-price-check');
+    if (priceBtn) {
+      priceBtn.disabled = true;
+      priceBtn.textContent = content.item_price_check_searching || 'Searching similar listings…';
+    }
+    priceCheckResults = { loading: true, results: [] };
+    renderPriceCheckResults();
+    try {
+      const data = await api('/api/price-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: itemPopupSource,
+          item: currentPopupItem(),
+          filters: collectPriceCheckFilters(),
+          search: search !== false,
+        }),
+      });
+      priceCheckResults = {
+        results: data.results || [],
+        total: data.total || 0,
+        unmapped: data.unmapped || [],
+        trade_url: data.trade_url || '',
+      };
+    } catch (err) {
+      priceCheckResults = { error: err.message, results: [] };
+    }
+    priceCheckBusy = false;
+    if (itemPopupCurrent) renderItemPopup(itemPopupCurrent, itemPopupVariantIndex);
+    else renderPriceCheckResults();
+  }
+
+  function renderPriceCheckResults() {
+    const panel = $('price-check-results');
+    const root = $('item-popup-root');
+    if (!panel) return;
+    if (!priceCheckMode || !priceCheckResults) {
+      panel.classList.add('hidden');
+      panel.innerHTML = '';
+      if (root) root.classList.remove('price-check-open');
+      return;
+    }
+    if (root) root.classList.add('price-check-open');
+    panel.classList.remove('hidden');
+    const rows = priceCheckResults.results || [];
+    let body = '';
+    if (priceCheckResults.loading) {
+      body = `<div class="price-check-status">${escapeHtml(content.item_price_check_searching || 'Searching similar listings…')}</div>`;
+    } else if (priceCheckResults.error) {
+      body = `<div class="price-check-status">${escapeHtml(priceCheckResults.error)}</div>`;
+    } else if (!rows.length) {
+      body = `<div class="price-check-status">${escapeHtml(content.item_price_check_empty || 'No similar listings found.')}</div>`;
+    } else {
+      body = rows.map((row) => `
+        <article class="price-check-hit item-rarity-${escapeHtml(row.rarity || 'normal')}">
+          <header>
+            ${row.icon ? `<img src="${escapeHtml(row.icon)}" alt="">` : ''}
+            <div class="price-check-hit-copy">
+              <h4>${escapeHtml(row.name || '')}</h4>
+            </div>
+            ${priceCheckListedPrice(row)}
+          </header>
+          ${row.ilvl != null && row.ilvl !== '' ? `<div class="muted-line">Item Level: ${escapeHtml(row.ilvl)}</div>` : ''}
+          ${(row.properties || []).map((line) => `<div class="item-prop">${escapeHtml(line)}</div>`).join('')}
+          ${(row.mods || []).map((mod) => `<div class="item-mod ${escapeHtml(mod.kind || 'explicit')}">${escapeHtml(mod.text || '')}</div>`).join('')}
+        </article>`).join('');
+    }
+    const unmapped = (priceCheckResults.unmapped || []).length
+      ? `<div class="price-check-status">${escapeHtml(content.item_price_check_unmapped || 'Some selected stats could not be mapped to trade filters.')}</div>`
+      : '';
+    panel.innerHTML = `
+      <header class="price-check-head">
+        <h3 id="price-check-title">${escapeHtml(priceCheckResultsTitle())}</h3>
+        <div class="price-check-head-actions">
+          <button type="button" class="btn item-tosite" id="item-price-check-site" title="${escapeHtml(content.item_price_check_site || 'Open this search on the trade site')}" aria-label="${escapeHtml(content.item_price_check_site || 'Open this search on the trade site')}">${priceCheckSiteIcon()}</button>
+          <button type="button" class="item-card-close" id="price-check-close" aria-label="${escapeHtml(content.item_popup_close || 'Close')}">×</button>
+        </div>
+      </header>
+      ${unmapped}
+      <div class="price-check-list">${body}</div>`;
+    const closeBtn = $('price-check-close');
+    if (closeBtn) closeBtn.addEventListener('click', closePriceCheckResults);
+    const siteBtn = $('item-price-check-site');
+    if (siteBtn) siteBtn.addEventListener('click', openPriceCheckSite);
+  }
+
+  function priceCheckListedPrice(row) {
+    const amount = row && row.listed_amount;
+    const currency = String((row && row.listed_currency) || '').trim();
+    const icon = String((row && row.listed_currency_icon) || '').trim();
+    if (amount == null || amount === '' || !currency) {
+      return `<div class="price-check-listed">${escapeHtml((row && row.listed_price) || 'No listed price')}</div>`;
+    }
+    const amountText = fmtNumber(amount);
+    const iconHtml = icon
+      ? `<img src="${escapeHtml(icon)}" alt="${escapeHtml(currency)}" title="${escapeHtml(currency)}">`
+      : `<span>${escapeHtml(currency)}</span>`;
+    return `<div class="price-check-listed"><b>${escapeHtml(amountText)}</b>${iconHtml}</div>`;
+  }
+
+  function priceCheckResultsTitle() {
+    if (!priceCheckResults || priceCheckResults.loading || priceCheckResults.error) {
+      return content.item_price_check_results || 'Similar listings';
+    }
+    const total = Number(priceCheckResults.total || 0);
+    const shown = Math.min((priceCheckResults.results || []).length, 5);
+    const template = content.item_price_check_results_count || 'Showing top {shown} of {total} results';
+    return template.replace('{shown}', String(shown)).replace('{total}', String(total));
   }
 
   function renderItemMain(layout, main) {
@@ -1496,6 +1977,11 @@
           <div class="item-detail-row"><span>${escapeHtml(row.label || '')}</span><b>${escapeHtml(row.value || '')}</b></div>
         `).join('')}
       </div>`).join('');
+  }
+
+  function cssEscape(value) {
+    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(String(value || ''));
+    return String(value || '').replace(/["\\]/g, '\\$&');
   }
 
   function escapeHtml(value) {
@@ -1835,23 +2321,34 @@
       event.preventDefault();
       chartResize.setPointerCapture(event.pointerId);
       const start = currentChartSize();
+      const wealth = document.querySelector('.wealth-panel');
+      const startWealth = wealth ? wealth.getBoundingClientRect().width : start.width;
       const startX = event.clientX;
       const startY = event.clientY;
-      const hero = document.querySelector('#view-stash .hero');
+      const hero = heroElement();
       const onMove = (moveEvent) => {
-        const maxWidth = Math.min(2400, Math.max(240, window.innerWidth - 48));
         const maxHeight = Math.min(900, Math.max(72, Math.round(window.innerHeight * 0.7)));
-        const width = Math.min(maxWidth, Math.max(240, start.width + moveEvent.clientX - startX));
         const height = Math.min(maxHeight, Math.max(72, start.height + moveEvent.clientY - startY));
-        chartFrame.style.width = Math.round(width) + 'px';
         chartFrame.style.height = Math.round(height) + 'px';
-        if (hero) hero.classList.add('chart-sized');
+        if (hero && wealth && window.innerWidth > 980) {
+          const heroWidth = hero.getBoundingClientRect().width;
+          const gap = 8;
+          const minWealth = 320;
+          const minBreakdown = 200;
+          const wealthWidth = Math.min(
+            heroWidth - gap - minBreakdown,
+            Math.max(minWealth, startWealth + moveEvent.clientX - startX)
+          );
+          state.breakdownWidth = Math.round(heroWidth - gap - wealthWidth);
+          applyHeroSplit();
+        }
       };
       const onUp = () => {
         chartResize.removeEventListener('pointermove', onMove);
         chartResize.removeEventListener('pointerup', onUp);
         chartResize.removeEventListener('pointercancel', onUp);
         saveChartSize();
+        if (state.breakdownWidth) saveBreakdownSize();
       };
       chartResize.addEventListener('pointermove', onMove);
       chartResize.addEventListener('pointerup', onUp);
@@ -1873,7 +2370,7 @@
       const onMove = (moveEvent) => {
         const maxWidth = Math.min(900, Math.max(280, window.innerWidth - 48));
         const maxHeight = Math.min(700, Math.max(200, Math.round(window.innerHeight * 0.7)));
-        const width = Math.min(maxWidth, Math.max(280, start.width + moveEvent.clientX - startX));
+        const width = Math.min(maxWidth, Math.max(280, start.width - (moveEvent.clientX - startX)));
         const height = Math.min(maxHeight, Math.max(200, start.height + moveEvent.clientY - startY));
         state.rateWidth = Math.round(width);
         state.rateHeight = Math.round(height);
@@ -1894,6 +2391,44 @@
       rateResize.addEventListener('pointercancel', onUp);
     });
   }
+  const breakdownPanel = $('breakdown-panel');
+  const breakdownResize = $('breakdown-resize');
+  if (breakdownPanel && breakdownResize) {
+    breakdownResize.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      breakdownResize.setPointerCapture(event.pointerId);
+      const start = currentBreakdownSize();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const hero = heroElement();
+      const onMove = (moveEvent) => {
+        const maxHeight = Math.min(900, Math.max(120, Math.round(window.innerHeight * 0.8)));
+        const height = Math.min(maxHeight, Math.max(120, start.height + moveEvent.clientY - startY));
+        let width = start.width - (moveEvent.clientX - startX);
+        if (hero && window.innerWidth > 980) {
+          const heroWidth = hero.getBoundingClientRect().width;
+          const maxWidth = Math.max(200, heroWidth - 8 - 320);
+          width = Math.min(maxWidth, Math.max(200, width));
+        } else {
+          width = Math.min(1600, Math.max(200, width));
+        }
+        state.breakdownWidth = Math.round(width);
+        state.breakdownHeight = Math.round(height);
+        breakdownPanel.style.height = state.breakdownHeight + 'px';
+        applyHeroSplit();
+      };
+      const onUp = () => {
+        breakdownResize.removeEventListener('pointermove', onMove);
+        breakdownResize.removeEventListener('pointerup', onUp);
+        breakdownResize.removeEventListener('pointercancel', onUp);
+        saveBreakdownSize();
+      };
+      breakdownResize.addEventListener('pointermove', onMove);
+      breakdownResize.addEventListener('pointerup', onUp);
+      breakdownResize.addEventListener('pointercancel', onUp);
+    });
+  }
+  window.addEventListener('resize', applyHeroSplit);
   window.showAppView = showView;
   setInterval(() => {
     renderLastUpdate();
@@ -2076,9 +2611,13 @@
       /* Keep the loaded page if scan status is unavailable. */
     }
   }
-  if ($('item-popup-backdrop')) $('item-popup-backdrop').addEventListener('click', closeItemPopup);
+  if ($('item-popup-backdrop')) $('item-popup-backdrop').addEventListener('click', () => {
+    if (priceCheckMode) return;
+    closeItemPopup();
+  });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('item-popup-root') && !$('item-popup-root').classList.contains('hidden')) {
+      if (priceCheckMode) return;
       closeItemPopup();
     }
   });
